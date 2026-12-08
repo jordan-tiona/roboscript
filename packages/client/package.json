@@ -1,0 +1,28 @@
+{
+  "name": "@roboscript/client",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node ../../scripts/build-dts.mjs && vite",
+    "build": "node ../../scripts/build-dts.mjs && tsc -p . && vite build",
+    "preview": "vite preview",
+    "typecheck": "node ../../scripts/build-dts.mjs && tsc -p ."
+  },
+  "dependencies": {
+    "@monaco-editor/react": "^4.7.0",
+    "@roboscript/engine": "workspace:*",
+    "@roboscript/runtime": "workspace:*",
+    "esbuild-wasm": "^0.28.2",
+    "idb": "^8.0.4",
+    "monaco-editor": "^0.58.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "vite": "^8.4.1"
+  }
+}
