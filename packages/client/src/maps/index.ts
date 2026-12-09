@@ -1,8 +1,12 @@
-import { parseMap, type MapData } from "@roboscript/engine";
-import bunkers from "./bunkers.txt?raw";
-import crossroads from "./crossroads.txt?raw";
+import { generateMap, type MapData } from "@roboscript/engine";
 
-/** Hand-made maps (design §4.2). Each is 48×48 with 12 spawns, mirrored four ways for fairness. */
-export const MAPS: readonly MapData[] = [parseMap("Crossroads", crossroads), parseMap("Bunkers", bunkers)];
+/**
+ * Generated maps (design §4.2): 384×384, 12 spawns on a ring, mirrored eight ways for
+ * fairness. Generation is deterministic, so a name and seed always give the same map.
+ */
+export const MAPS: readonly MapData[] = [
+  generateMap({ name: "Outskirts", seed: 7 }),
+  generateMap({ name: "Old Town", seed: 11, buildings: 30, buildingSize: [10, 24], walls: 50, cover: 160 }),
+];
 
 export const findMap = (name: string): MapData => MAPS.find((m) => m.name === name) ?? MAPS[0]!;

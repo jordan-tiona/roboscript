@@ -1,49 +1,26 @@
 // Headless match runner for balance work: plays seeded matches between bots and
 // reports how long they last and when the fighting happens.
 //
-//   node scripts/sim.mjs [--matches 10] [--lineup rusher,sentinel] [--bots 10] [--maps crossroads,bunkers]
+//   node scripts/sim.mjs [--matches 10] [--lineup rusher,sentinel] [--bots 10] [--maps "Outskirts,Old Town"]
 //
 // Bots are built from packages/client/src/examples/<name>.ts (or any .ts path).
-// The engine and runtime are bundled from source, so edits to constants.ts take
-// effect on the next run.
-import { createRequire } from "node:module";
-import { mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve, dirname } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+// Maps are the client's map list (all of them by default). The engine and runtime
+// are bundled from source, so edits to constants.ts take effect on the next run.
+import { existsSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-
-const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const esbuild = createRequire(join(root, "packages/client/package.json"))("esbuild-wasm");
+import { esbuild, loadEngine, root } from "./load-engine.mjs";
 
 const { values: opts } = parseArgs({
   options: {
     matches: { type: "string", default: "10" },
     lineup: { type: "string", default: "rusher,sentinel" },
     bots: { type: "string", default: "10" },
-    maps: { type: "string", default: "crossroads,bunkers" },
+    maps: { type: "string", default: "" },
   },
 });
 
-// The engine and runtime, bundled for Node from source.
-const out = mkdtempSync(join(tmpdir(), "roboscript-sim-"));
-await esbuild.build({
-  stdin: {
-    contents: `export * from "@roboscript/engine"; export * from "@roboscript/runtime";`,
-    resolveDir: root,
-    loader: "ts",
-  },
-  alias: {
-    "@roboscript/engine": "./packages/engine/src/index.ts",
-    "@roboscript/runtime": "./packages/runtime/src/index.ts",
-  },
-  bundle: true,
-  platform: "node",
-  format: "esm",
-  outfile: join(out, "lib.mjs"),
-  logLevel: "error",
-});
-const lib = await import(pathToFileURL(join(out, "lib.mjs")).href);
+const lib = await loadEngine();
 
 // Bots, built the same way the client builds them.
 const roboscriptPlugin = {
@@ -71,8 +48,13 @@ async function buildBot(name) {
 const lineup = opts.lineup.split(",");
 const code = Object.fromEntries(await Promise.all(lineup.map(async (n) => [n, await buildBot(n)])));
 const botCount = Number(opts.bots);
-const maps = opts.maps.split(",").map((m) =>
-  lib.parseMap(m, readFileSync(join(root, "packages/client/src/maps", `${m}.txt`), "utf8")));
+const maps = opts.maps
+  ? opts.maps.split(",").map((name) => {
+    const m = lib.MAPS.find((x) => x.name.toLowerCase() === name.trim().toLowerCase());
+    if (!m) throw new Error(`no map "${name}"; maps: ${lib.MAPS.map((x) => x.name).join(", ")}`);
+    return m;
+  })
+  : lib.MAPS;
 
 const tps = lib.TICKS_PER_SECOND;
 const secs = (t) => (t / tps).toFixed(0);
@@ -82,33 +64,41 @@ for (const map of maps) {
     const seed = 1000 + m;
     const names = Array.from({ length: botCount }, (_, i) => lineup[i % lineup.length]);
     const sim = new lib.Simulation({ map, botCount, seed });
-    const runner = new lib.MatchRunner(sim, names.map(() => new lib.InProcessConnection()), { onLog: () => {} });
+    let overruns = 0;
+    const onLog = (l) => {
+      if (l.level === "system") overruns++;
+    };
+    const runner = new lib.MatchRunner(sim, names.map(() => new lib.InProcessConnection()), { onLog });
+    const t0 = performance.now();
     await runner.start(names.map((n) => code[n]));
     let firstShot = null;
     let shots = 0;
     let hits = 0;
-    const shootingTicks = new Set();
+    const shootingSeconds = new Set();
     while (!sim.over) {
       const { frame } = await runner.step();
       if (frame.shots.length > 0) {
         firstShot ??= frame.tick;
-        shootingTicks.add(Math.floor(frame.tick / tps));
+        shootingSeconds.add(Math.floor(frame.tick / tps));
       }
       shots += frame.shots.length;
       hits += frame.shots.filter((s) => s.hit).length;
     }
+    const wall = (performance.now() - t0) / 1000;
     const result = await runner.finish();
     runner.dispose();
     const elims = result.placements.map((p) => p.eliminatedTick).filter((t) => t !== null).sort((a, b) => a - b);
     const winner = result.placements.filter((p) => p.place === 1).map((p) => names[p.id]);
-    rows.push({ map: map.name, seed, ticks: result.ticks, firstShot, elims, shots, hits, busy: shootingTicks.size, winner });
+    const timedOut = result.ticks >= sim.tickLimit;
+    rows.push({ ticks: result.ticks, firstShot, elims, timedOut, overruns });
     console.log(
       `${map.name.padEnd(10)} seed ${seed}  ${secs(result.ticks).padStart(4)}s` +
       `  first shot ${firstShot === null ? "-" : secs(firstShot) + "s"}` +
       `  eliminations at ${elims.map(secs).join(",")}s` +
       `  ${shots} shots (${shots ? Math.round((hits / shots) * 100) : 0}% hit)` +
-      `  shooting in ${Math.round((shootingTicks.size / (result.ticks / tps)) * 100)}% of seconds` +
-      `  winner ${winner.join("+")}${result.ticks >= sim.tickLimit ? " (time limit)" : ""}`,
+      `  shooting in ${Math.round((shootingSeconds.size / (result.ticks / tps)) * 100)}% of seconds` +
+      `  winner ${winner.join("+")}${timedOut ? " (time limit)" : ""}` +
+      `  [${wall.toFixed(1)}s to simulate${overruns ? `, ${overruns} CPU overruns` : ""}]`,
     );
   }
 }
@@ -118,11 +108,12 @@ const median = (xs) => {
   return s.length ? s[Math.floor(s.length / 2)] : NaN;
 };
 const lengths = rows.map((r) => r.ticks / tps);
-const half = rows.map((r) => r.elims[Math.floor(r.elims.length / 2)] / tps).filter((x) => !Number.isNaN(x));
+const half = rows.map((r) => r.elims[Math.floor(botCount / 2) - 1] / tps).filter((x) => !Number.isNaN(x));
 console.log(
   `\n${rows.length} matches, ${botCount} bots (${lineup.join(", ")}), ${tps} TPS` +
   `\n  length: median ${median(lengths).toFixed(0)}s, min ${Math.min(...lengths).toFixed(0)}s, max ${Math.max(...lengths).toFixed(0)}s` +
   `\n  first shot: median ${median(rows.map((r) => (r.firstShot ?? r.ticks) / tps)).toFixed(0)}s` +
-  `\n  half the lobby gone by: median ${median(half).toFixed(0)}s` +
-  `\n  hit the time limit: ${rows.filter((r) => r.ticks >= 4500).length}/${rows.length}`,
+  `\n  half the lobby gone by: median ${half.length ? median(half).toFixed(0) + "s" : "-"} (${half.length}/${rows.length} matches got there)` +
+  `\n  hit the time limit: ${rows.filter((r) => r.timedOut).length}/${rows.length}` +
+  `\n  CPU overruns: ${rows.reduce((n, r) => n + r.overruns, 0)}`,
 );

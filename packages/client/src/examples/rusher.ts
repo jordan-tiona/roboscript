@@ -1,4 +1,4 @@
-import { Robot, type HitByEvent, type Vec2 } from "roboscript";
+import { Robot, RIFLE, type HitByEvent, type Vec2 } from "roboscript";
 
 /**
  * Rusher: charges the nearest enemy it can see and shoots until one of them drops.
@@ -8,9 +8,11 @@ export default class Rusher extends Robot {
   override onTick(): void {
     const target = this.nearestEnemy();
     if (target) {
-      this.fire(target); // keeps firing whenever possible until the target leaves view
-      if (target.distance > 6) this.goTo(target); // close in
-      else this.faceToward(target); // in range: keep the front armor (and the gun) on it
+      // Save the gun for full-accuracy shots: past RIFLE.accurateRange, accuracy drops fast.
+      if (target.distance <= RIFLE.accurateRange) this.fire(target); // keeps firing until it leaves view
+      else this.holdFire();
+      if (target.distance > 20) this.goTo(target); // close in, well inside accurate range
+      else this.faceToward(target); // close enough: keep the front armor (and the gun) on it
       return;
     }
     if (!this.navigating) this.goTo(this.randomFloorTile());

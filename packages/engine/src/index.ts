@@ -7,3 +7,4 @@ export * from "./visibility.js";
 export * from "./combat.js";
 export * from "./movement.js";
 export * from "./simulation.js";
+export * from "./mapgen.js";

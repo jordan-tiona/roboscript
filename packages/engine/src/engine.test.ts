@@ -4,7 +4,7 @@ import {
   angleDiff, armorMultiplier, applyMovement, applyTurn, accuracyAt, emptyRequest, GameMap, hitChance, inArc,
   maxSpeedFor, normalizeAngle, parseMap, resolveTileCollisions, Simulation, traceTiles, visibleFraction,
   type Body, type BotId, type GameEvent, type Request,
-  MAX_TURN_RATE,
+  MAX_TURN_RATE, VISION_RANGE,
 } from "./index.js";
 
 const open = (w: number, h: number, extra: (rows: string[][]) => void = () => {}): GameMap => {
@@ -90,11 +90,12 @@ describe("combat formulas", () => {
   });
 
   it("accuracy falls off with distance but never reaches zero", () => {
-    expect(accuracyAt(RIFLE.accurateRange)).toBe(1);
-    expect(accuracyAt(15)).toBeCloseTo(0.5);
-    expect(accuracyAt(20)).toBeCloseTo(1 / 9);
-    expect(accuracyAt(32)).toBeGreaterThan(0.01);
-    expect(hitChance(0.5, 15)).toBeCloseTo(1 / 3);
+    const { accurateRange: a, halfAccuracyRange: h } = RIFLE;
+    expect(accuracyAt(a)).toBe(1);
+    expect(accuracyAt(h)).toBeCloseTo(0.5);
+    expect(accuracyAt(h + (h - a))).toBeCloseTo(1 / 9); // twice as far past accurate range
+    expect(accuracyAt(VISION_RANGE)).toBeGreaterThan(0);
+    expect(hitChance(0.5, h)).toBeCloseTo(1 / 3);
   });
 
   it("front, side and rear armor", () => {

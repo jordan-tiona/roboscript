@@ -45,7 +45,8 @@ v1 (`C:\Users\Jordan\roboscript`, now `roboscript-v1`) followed Robocode too clo
 
 - **15 ticks per second** of game time. A 2–5 minute match is 1,800–4,500 ticks.
 - Tuning is in seconds, not ticks (`constants.ts` derives tick counts), so the tick rate only sets how often bots think.
-- **Pacing (tuned 2026-12-08)** with `node scripts/sim.mjs`, which plays seeded headless matches. With distance accuracy and damage 6, ten example bots on a 96×96 map last a median of about 2½ minutes (1¾–4¼). A lobby of only cautious bots lasts about 3 minutes.
+- **Scale (prototype, 2026-12-08):** Roboscript aims at the strategic end of the arena-to-battle-royale spectrum, but compressed into 3–5 minutes. Scale is set by ratios measured in bot widths (0.8 tiles): fights at about 40 widths (accurate range 30 tiles), vision about 3× that (96 tiles), and a map about 4× the vision (384×384), so most of the map is unknown at any moment.
+- **Pacing** is measured with `pnpm sim` (`scripts/sim.mjs`), which plays seeded headless matches. At the prototype scale, ten example bots last a median of about 4 minutes; about a third of matches reach the 5-minute limit with survivors that never meet. Without a shrinking ring (§11), big maps stall at the end, so the ring is likely needed in M1.
 - The simulation runs as fast as the bots allow. Playback speed is separate from simulation speed: the local arena buffers ticks ahead of the viewer.
 - **Order of each tick:**
   1. Build each living bot's observation (what it can see this tick).
@@ -65,7 +66,7 @@ v1 (`C:\Users\Jordan\roboscript`, now `roboscript-v1`) followed Robocode too clo
   - **Wall:** blocks movement, sight, and fire.
   - **Cover:** blocks movement, does not block sight, and partly protects bots behind it (§4.5).
 - Every bot knows the full terrain from tick 0.
-- M1 maps are hand-made, stored as a small text or JSON grid. Starting size around 96×96 tiles for an 8–10 bot lobby, so a lobby can spread out and a bot's vision covers only part of the map. With 32-tile vision, maps need enough walls to break up sight lines. Each map defines spawn points, and no spawn may be in view of another.
+- M1 maps are **generated** (`engine/src/mapgen.ts`) from a name, a seed and a few density knobs: walled buildings with doorways, free-standing walls, solid blocks and cover clusters. One quadrant is drawn, made symmetric along its diagonal and mirrored four ways, so all 12 spawns (on a ring around the center, about 85 tiles apart) see equivalent terrain. Unreachable floor is filled in, and layouts are retried until no spawn can see another. Size: **384×384**. Small text maps (`parseMap`) still work for tests and duels.
 
 ### 4.3 Bots and movement
 
@@ -81,9 +82,9 @@ v1 (`C:\Users\Jordan\roboscript`, now `roboscript-v1`) followed Robocode too clo
 - Forward and sideways rotate with the body, so turning while moving makes the path curve (as in Robocode).
 - The engine brakes so each remaining amount runs out exactly, with no overshoot.
 - **Max speed depends on the angle between the direction of travel and the heading:**
-  - **2.5 tiles/s** straight ahead.
-  - **1.75 tiles/s** sideways (strafing).
-  - **1.25 tiles/s** backward.
+  - **5 tiles/s** straight ahead.
+  - **3.5 tiles/s** sideways (strafing).
+  - **2.5 tiles/s** backward.
   - Speeds in between follow a smooth curve.
 - **Acceleration:** reaches full speed from a standstill in about **0.5 s**. Braking is faster than accelerating.
 - **Why facing matters (the optional depth):**
@@ -104,7 +105,7 @@ v1 (`C:\Users\Jordan\roboscript`, now `roboscript-v1`) followed Robocode too clo
   - Computed by casting rays from the observer's center to K sample points (e.g. 9) spread across the target's diameter, perpendicular to the line between them.
   - Rays stop at walls.
 - **Visibility is not symmetric.** A bot standing back from a corner sees more of a bot hugging the corner than that bot sees of it. This is intended: it rewards good positioning.
-- A bot is **seen** if `v > 0` and its center is within the **vision range of 32 tiles**, well past the rifle's accurate range of 10. Walls limit sight much more often than distance does, and bots can watch fights they are not in.
+- A bot is **seen** if `v > 0` and its center is within the **vision range of 96 tiles**, about 3× the rifle's accurate range of 30. Walls limit sight much more often than distance does, and bots can watch fights they are not in.
 - Observations contain only bots that are seen this tick, with their position, velocity, heading, and `v`. Enemy health and shield are **hidden**, to be revisited later. Bots that are not seen don't appear at all. Remembering them is the bot's own job.
 
 ### 4.5 Cover **[Proposed]**
@@ -127,19 +128,19 @@ Cover is one-sided and only reduces fire, as decided. The proposal gets the one-
 The M1 weapon is deliberately the simplest possible. Later weapon categories are described in §11.
 
 - **Hitscan with perfect tracking.** The bot names a target in its request (`fire`, §5.2). The rifle fires whenever that target is seen, inside the firing arc, and the weapon is off cooldown.
-- **No hard range:** anything in view (up to 32 tiles) can be shot at, but accuracy falls off with distance (below). Cooldown **1.25 s** (19 ticks). Damage **6** per hit, the same at any distance.
+- **No hard range:** anything in view (up to 96 tiles) can be shot at, but accuracy falls off with distance (below). Cooldown **1.25 s** (19 ticks). Damage **6** per hit, the same at any distance.
 - **Firing arc: ±45°** around the heading (90° total). This matches the front-armor cone, so the bot you're shooting is also the one your armor faces.
   - Shooting one enemy while another flanks you is a real trade-off.
   - Strafing while shooting works.
   - Running away while shooting doesn't.
   - The arc is a property of each weapon. Later weapons can use a narrower arc (beams), a wider one (burst weapons), or none at all (lock-on missiles).
-- **Accuracy from distance (decided 2026-12-08):** 100% out to **10 tiles**, then `1 / (1 + ((d − 10) / 5)³)`. It falls off sharply but never reaches zero, so pot shots at a fleeing bot or from far away stay possible but rarely land. Distance accuracy is the only range mechanic; the earlier damage fall-off was dropped so range isn't penalized twice.
+- **Accuracy from distance (decided 2026-12-08):** 100% out to **30 tiles**, then `1 / (1 + ((d − 30) / 15)³)`. It falls off sharply but never reaches zero, so pot shots at a fleeing bot or from far away stay possible but rarely land. Distance accuracy is the only range mechanic; the earlier damage fall-off was dropped so range isn't penalized twice.
 
-  | Distance | ≤10 | 12.5 | 15 | 17.5 | 20 | 25 | 32 |
+  | Distance | ≤30 | 37.5 | 45 | 52.5 | 60 | 75 | 96 |
   |---|---|---|---|---|---|---|---|
   | Accuracy | 100% | 89% | 50% | 23% | 11% | 4% | 1% |
 
-  Tunable with `RIFLE.accurateRange` (10), `halfAccuracyRange` (15) and `accuracyFalloff` (the exponent, 3).
+  Tunable with `RIFLE.accurateRange` (30), `halfAccuracyRange` (45) and `accuracyFalloff` (the exponent, 3).
 - **Accuracy from visibility:** `2v / (1 + v)`:
 
   | Visible | 100% | 75% | 50% | 25% | 10% |
@@ -147,7 +148,7 @@ The M1 weapon is deliberately the simplest possible. Later weapon categories are
   | Hit chance | 100% | 86% | 67% | 40% | 18% |
 
   A half-hidden bot is still easy to hit; a bot with only a quarter showing is noticeably harder. The curve family `(1+a)v / (1+av)` can be tuned with `a`.
-- **Hit chance** is the product of the two: a half-hidden bot at 15 tiles is hit 67% × 50% = 33% of the time.
+- **Hit chance** is the product of the two: a half-hidden bot at 45 tiles is hit 67% × 50% = 33% of the time.
 - **Random hits (decided, for now).** Each shot is a seeded roll against the hit chance. A miss deals no damage, but it still triggers the cooldown and is reported to both the shooter and the target.
   - Fallback if playtests show too much noise in results: every shot deals `damage × p` with no roll.
 - Damage from a hit is then scaled by the target's front armor (§4.3).
@@ -159,7 +160,7 @@ The M1 weapon is deliberately the simplest possible. Later weapon categories are
 - Overflow damage carries through: a hit that breaks the shield applies the rest to health.
 - Called **shield** in the API, not "energy," so the name stays free for a later resource.
 - **Shield-break cue:** when a shield breaks, every bot that can see the target receives an event (§5.3). It's the only outward sign of an enemy's health.
-- Rough time to kill within 10 tiles, every hit landing, shooting at the side: 130 effective HP at 4.8 DPS ≈ 27 s (22 hits). Against the front armor it's about 34 s. One-on-one fights are long by design; in a free-for-all, third parties usually decide them.
+- Rough time to kill within 30 tiles, every hit landing, shooting at the side: 130 effective HP at 4.8 DPS ≈ 27 s (22 hits). Against the front armor it's about 34 s. One-on-one fights are long by design; in a free-for-all, third parties usually decide them.
 
 ### 4.8 End of match
 
@@ -455,7 +456,7 @@ Helpers are ordinary code running on the bot's own CPU budget. A bot that writes
 
 ### 8.3 Arena pane
 
-- Canvas rendering of the map, bots, shots, health and shield bars. The camera follows your bot by default, zoomed so its 32-tile vision range fills the view; it can follow any other bot or show the whole map.
+- Canvas rendering of the map, bots, shots, health and shield bars. The camera follows your bot by default, zoomed a little past its accurate range; scroll to zoom out as far as the whole map. It can follow any other bot or show the whole map. Dashed rings mark the followed bot's accurate range and vision range, and a minimap shows the whole map with the on-screen area outlined.
 - **Controls:** start, pause, single-step one tick, restart, and speed (1/8× to 8×, plus "as fast as possible").
 - **Settings dialog:**
   - Map.
@@ -493,7 +494,7 @@ Carried over from v1 except where noted:
 - The base API and helpers in §5.
 - Time limits and error handling.
 - The console, fog-of-war toggle, and playback controls.
-- At least two hand-made maps.
+- At least two maps (generated).
 - At least two example bots, ideally showing different styles: a "rusher" that uses `nearestEnemy` and `goTo`, and a "cover user" that uses `visibleFraction` and memory.
 
 **Out of scope:** accounts, the server, the ladder, matchmaking, saved replays, the shrinking ring, pickups, loadouts, more weapons, a debug draw API, and news and dashboard pages.
@@ -530,7 +531,7 @@ Recorded here so nothing from the original draft is lost.
 
 **Decided (2026-12-07):**
 - Hits use seeded random rolls against `p = 2v / (1+v)`, for now.
-- Vision range is capped at 32 tiles.
+- Vision range is capped at 96 tiles (prototype scale).
 - Enemy health and shield are hidden (revisit later).
 - A CPU bucket instead of a hard per-tick limit.
 - Monaco for the editor.

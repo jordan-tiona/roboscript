@@ -3,7 +3,7 @@ import { MAX_HEALTH, MAX_SHIELD } from "@roboscript/engine";
 import type { BotCandidate, Workspace } from "../workspace/store";
 import { Console } from "./Console";
 import { MatchController, type Speed } from "./match";
-import { drawArena, type Camera } from "./renderer";
+import { DEFAULT_VIEW_RADIUS, drawArena, MIN_VIEW_RADIUS, type Camera } from "./renderer";
 import { loadSettings, saveSettings, type ArenaSettings } from "./settings";
 import { SettingsDialog } from "./SettingsDialog";
 
@@ -27,6 +27,22 @@ export function ArenaPane({ workspace, candidates }: Props) {
   const controller = useRef<MatchController | null>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const stage = useRef<HTMLDivElement>(null);
+  /** Follow-camera zoom, in tiles. A ref so zooming doesn't restart the animation loop. */
+  const viewRadius = useRef(DEFAULT_VIEW_RADIUS);
+
+  // Scroll to zoom the follow camera.
+  useEffect(() => {
+    const el = canvas.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const max = Math.max(controller.current?.map?.width ?? 400, controller.current?.map?.height ?? 400) / 2;
+      const next = viewRadius.current * Math.pow(1.0015, e.deltaY);
+      viewRadius.current = Math.min(max, Math.max(MIN_VIEW_RADIUS, next));
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, []);
 
   const ctl = controller.current;
 
@@ -80,7 +96,10 @@ export function ArenaPane({ workspace, candidates }: Props) {
           const from = c.frames[i]!;
           const to = c.frames[Math.min(i + 1, c.frames.length - 1)]!;
           const recentShots = c.frames.slice(Math.max(0, i - SHOT_TRAIL_FRAMES + 1), i + 1).map((f) => f.shots);
-          drawArena(ctx, { map: c.map, from, to, t: c.cursor - i, recentShots, bots: c.bots, playerId: 0, camera, fog });
+          drawArena(ctx, {
+            map: c.map, from, to, t: c.cursor - i, recentShots, bots: c.bots, playerId: 0,
+            camera, viewRadius: viewRadius.current, fog, dpr,
+          });
         } else {
           ctx.fillStyle = "#14161a";
           ctx.fillRect(0, 0, el.width, el.height);
@@ -146,7 +165,7 @@ export function ArenaPane({ workspace, candidates }: Props) {
       </div>
 
       <div className="arena-stage" ref={stage}>
-        <canvas ref={canvas} />
+        <canvas ref={canvas} title="Scroll to zoom" />
         {!ctl && (
           <div className="arena-empty">
             <p>Press <b>Start</b> to run a local test match.</p>

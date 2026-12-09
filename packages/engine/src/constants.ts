@@ -10,15 +10,15 @@ export const BOT_RADIUS = 0.4;
 /** Max turn rate in radians per second (120°/s). */
 export const MAX_TURN_RATE = (2 * Math.PI) / 3;
 /** Max speeds in tiles per second, by direction of travel relative to heading. */
-export const SPEED_FORWARD = 2.5;
-export const SPEED_STRAFE = 1.75;
-export const SPEED_REVERSE = 1.25;
+export const SPEED_FORWARD = 5;
+export const SPEED_STRAFE = 3.5;
+export const SPEED_REVERSE = 2.5;
 /** Tiles per second squared. 0 → full speed in 0.5 s, full speed → 0 in 0.25 s. */
-export const ACCELERATION = 5;
-export const DECELERATION = 10;
+export const ACCELERATION = 10;
+export const DECELERATION = 20;
 
 // ── Visibility and cover (§4.4, §4.5) ────────────────────────────────────────
-export const VISION_RANGE = 32;
+export const VISION_RANGE = 96;
 /** Rays cast across the target's diameter to compute the visible fraction. */
 export const VISIBILITY_SAMPLES = 9;
 /** Fraction of a ray blocked by cover that counts for the target. */
@@ -47,9 +47,9 @@ export const RIFLE = {
   cooldown: ticks(1.25),
   damage: 6,
   /** Accuracy is 100% out to this distance, then falls off (no hard range; see accuracyAt). */
-  accurateRange: 10,
+  accurateRange: 30,
   /** Distance where accuracy is down to 50%. */
-  halfAccuracyRange: 15,
+  halfAccuracyRange: 45,
   /** How sharply accuracy falls past accurateRange. Higher is sharper with a thinner tail. */
   accuracyFalloff: 3,
   /** Half-angle of the firing arc around the heading (±45°). */
