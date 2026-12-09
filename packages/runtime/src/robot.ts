@@ -1,5 +1,5 @@
 import {
-  angleDiff, angleTo, armorMultiplier, damageAt as rifleDamageAt, DECELERATION, distance, GameMap, hitChance as rifleHitChance,
+  angleDiff, angleTo, accuracyAt as rifleAccuracyAt, armorMultiplier, DECELERATION, distance, GameMap, hitChance as rifleHitChance,
   inArc as rifleInArc, MAX_HEALTH, MAX_SHIELD, maxSpeedFor, RIFLE, Rng, SPEED_FORWARD, visibleFraction as engineVisibleFraction,
   hasLineOfSight, VISION_RANGE,
   type BotId, type EnemySnapshot, type GameEvent, type GameEventType, type MatchInfo, type Observation, type Request,
@@ -212,13 +212,14 @@ export abstract class Robot {
   }
   /**
    * Fire at a bot whenever possible, until it leaves view or you hold fire.
-   * Returns whether a shot is possible right now (visible, in range, in arc, gun ready).
+   * Returns whether a shot is possible right now (visible, in arc, gun ready). There's no
+   * range limit, but accuracy falls off with distance: check `hitChance` before wasting a shot.
    */
   fire(target: Enemy | BotId): boolean {
     const id = typeof target === "number" ? target : target.id;
     this.#request.fire = id;
     const e = this.enemy(id);
-    return !!e && this.canFire && e.distance <= RIFLE.range && this.inArc(e);
+    return !!e && this.canFire && this.inArc(e);
   }
   holdFire(): void { this.#request.fire = null; }
 
@@ -262,10 +263,10 @@ export abstract class Robot {
   maxSpeedToward(relAngle: number): number { return maxSpeedFor(relAngle); }
   /** Damage multiplier you'd take from a shot fired from `point`. */
   armorFrom(point: Vec2): number { return armorMultiplier(this.heading, this.position, point); }
-  /** Chance your shot hits an enemy, from its visible fraction. */
-  hitChance(enemy: Enemy): number { return rifleHitChance(enemy.visibleFraction); }
-  /** Rifle damage at a distance, before armor. */
-  damageAt(distance: number): number { return rifleDamageAt(distance); }
+  /** Chance your shot hits an enemy right now, from its visible fraction and distance. */
+  hitChance(enemy: Enemy): number { return rifleHitChance(enemy.visibleFraction, enemy.distance); }
+  /** Rifle accuracy at a distance against a fully visible target (1 out to RIFLE.accurateRange). */
+  accuracyAt(distance: number): number { return rifleAccuracyAt(distance); }
   /** True if a point or enemy is inside your firing arc. */
   inArc(target: Vec2 | Enemy): boolean {
     const p = "position" in target ? target.position : target;

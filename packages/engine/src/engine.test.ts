@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   ARMOR_FRONT, ARMOR_REAR, ARMOR_SIDE, DT, MAX_SHIELD, RIFLE, SPEED_FORWARD, SPEED_REVERSE, SPEED_STRAFE,
-  angleDiff, armorMultiplier, applyMovement, applyTurn, damageAt, emptyRequest, GameMap, hitChance, inArc,
+  angleDiff, armorMultiplier, applyMovement, applyTurn, accuracyAt, emptyRequest, GameMap, hitChance, inArc,
   maxSpeedFor, normalizeAngle, parseMap, resolveTileCollisions, Simulation, traceTiles, visibleFraction,
   type Body, type BotId, type GameEvent, type Request,
   MAX_TURN_RATE,
@@ -83,15 +83,18 @@ describe("visibility", () => {
 });
 
 describe("combat formulas", () => {
-  it("hit chance matches the design table", () => {
-    expect(hitChance(1)).toBeCloseTo(1);
-    expect(hitChance(0.5)).toBeCloseTo(2 / 3);
-    expect(hitChance(0.25)).toBeCloseTo(0.4);
+  it("hit chance from exposure matches the design table (at close range)", () => {
+    expect(hitChance(1, 3)).toBeCloseTo(1);
+    expect(hitChance(0.5, 3)).toBeCloseTo(2 / 3);
+    expect(hitChance(0.25, 3)).toBeCloseTo(0.4);
   });
 
-  it("damage falls off to half at max range", () => {
-    expect(damageAt(3)).toBe(RIFLE.damage);
-    expect(damageAt(RIFLE.range)).toBeCloseTo(RIFLE.damage * 0.5);
+  it("accuracy falls off with distance but never reaches zero", () => {
+    expect(accuracyAt(RIFLE.accurateRange)).toBe(1);
+    expect(accuracyAt(15)).toBeCloseTo(0.5);
+    expect(accuracyAt(20)).toBeCloseTo(1 / 9);
+    expect(accuracyAt(32)).toBeGreaterThan(0.01);
+    expect(hitChance(0.5, 15)).toBeCloseTo(1 / 3);
   });
 
   it("front, side and rear armor", () => {

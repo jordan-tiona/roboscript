@@ -43,14 +43,15 @@ export const ARMOR_REAR = 1.25;
 
 // ── M1 rifle (§4.6) ──────────────────────────────────────────────────────────
 export const RIFLE = {
-  range: 14,
-  /** Ticks between shots (1 s). */
+  /** Ticks between shots (1.25 s). */
   cooldown: ticks(1.25),
-  damage: 8,
-  /** Full damage out to this distance, then linear fall-off. */
-  falloffStart: 5,
-  /** Damage multiplier at max range. */
-  falloffMin: 0.5,
+  damage: 6,
+  /** Accuracy is 100% out to this distance, then falls off (no hard range; see accuracyAt). */
+  accurateRange: 10,
+  /** Distance where accuracy is down to 50%. */
+  halfAccuracyRange: 15,
+  /** How sharply accuracy falls past accurateRange. Higher is sharper with a thinner tail. */
+  accuracyFalloff: 3,
   /** Half-angle of the firing arc around the heading (±45°). */
   arc: Math.PI / 4,
 } as const;

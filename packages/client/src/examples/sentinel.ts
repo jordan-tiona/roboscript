@@ -35,7 +35,7 @@ export default class Sentinel extends Robot {
     // Shield is gone, so at most 100 health remains, maybe less.
     this.estHp.set(e.enemy.id, Math.min(this.estHp.get(e.enemy.id) ?? FULL_HP, 100));
     // Someone else is softening this bot up nearby: a good moment to join in.
-    if (!e.byYou && e.enemy.distance < RIFLE.range) this.targetId = e.enemy.id;
+    if (!e.byYou && e.enemy.distance < RIFLE.halfAccuracyRange) this.targetId = e.enemy.id;
   }
 
   override onEnemyDestroyed(e: { enemy: Enemy }): void {
@@ -99,7 +99,9 @@ export default class Sentinel extends Robot {
 
   private engage(target: Enemy): void {
     this.faceToward(target); // front armor and firing arc toward the target
-    this.fire(target);
+    // Don't spend the cooldown on long shots while closing in: accuracy falls off past 10 tiles.
+    if (this.hitChance(target) >= 0.3) this.fire(target);
+    else this.holdFire();
     // Hold a preferred range and strafe, switching direction every 1.5 s.
     if (this.tick % 22 === 0) this.strafeDir = -this.strafeDir;
     this.request.ahead = Math.max(-1, Math.min(1, target.distance - PREFERRED_RANGE));

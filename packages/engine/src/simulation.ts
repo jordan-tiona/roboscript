@@ -1,4 +1,4 @@
-import { armorMultiplier, damageAt, hitChance, inArc, offArcAngle } from "./combat.js";
+import { armorMultiplier, hitChance, inArc, offArcAngle } from "./combat.js";
 import {
   BOT_RADIUS, DEFAULT_TICK_LIMIT, MAX_BOTS, MAX_HEALTH, MAX_SHIELD, RIFLE, SHIELD_REGEN_DELAY,
   SHIELD_REGEN_PER_TICK, VISION_RANGE,
@@ -236,10 +236,6 @@ export class Simulation {
       if (!target || !target.alive || !view) continue; // cleared below
       if (shooter.gunCooldown > 0) continue;
       const dist = distance(shooter.pos, target.pos);
-      if (dist > RIFLE.range) {
-        note(shooter.id, "range", `fire ignored: target ${targetId} out of range (${dist.toFixed(1)} > ${RIFLE.range})`);
-        continue;
-      }
       if (!inArc(shooter.heading, shooter.pos, target.pos)) {
         const off = (offArcAngle(shooter.heading, shooter.pos, target.pos) * 180) / Math.PI;
         note(shooter.id, "arc", `fire ignored: target ${targetId} is ${off.toFixed(0)}° off heading (arc ±${(RIFLE.arc * 180) / Math.PI}°)`);
@@ -247,11 +243,11 @@ export class Simulation {
       }
       shooter.lastNote = null;
       shooter.gunCooldown = RIFLE.cooldown;
-      const chance = hitChance(view.visibleFraction);
+      const chance = hitChance(view.visibleFraction, dist);
       const hit = this.rng.next() < chance;
       shots.push({ shooter: shooter.id, target: targetId, from: { ...shooter.pos }, to: { ...target.pos }, hit });
       if (hit) {
-        const damage = damageAt(dist) * armorMultiplier(target.heading, target.pos, shooter.pos);
+        const damage = RIFLE.damage * armorMultiplier(target.heading, target.pos, shooter.pos);
         hits.push({ shooter, target, damage, chance });
       } else {
         this.emit(shooter.id, { type: "shotMissed", target: view, hitChance: chance });

@@ -1,17 +1,26 @@
 import { ARMOR_CONE, ARMOR_FRONT, ARMOR_REAR, ARMOR_SIDE, HIT_CURVE_A, RIFLE } from "./constants.js";
 import { angleDiff, angleTo, clamp, type Vec2 } from "./math.js";
 
-/** Hit chance from the combat visible fraction: p = (1+a)v / (1+av) (§4.6). */
-export function hitChance(visibleFraction: number): number {
+/** Hit chance from the combat visible fraction alone: (1+a)v / (1+av) (§4.6). */
+export function exposureAccuracy(visibleFraction: number): number {
   const v = clamp(visibleFraction, 0, 1);
   return ((1 + HIT_CURVE_A) * v) / (1 + HIT_CURVE_A * v);
 }
 
-/** Rifle damage at a distance, before armor: full to falloffStart, then linear to falloffMin at max range. */
-export function damageAt(dist: number): number {
-  if (dist <= RIFLE.falloffStart) return RIFLE.damage;
-  const t = clamp((dist - RIFLE.falloffStart) / (RIFLE.range - RIFLE.falloffStart), 0, 1);
-  return RIFLE.damage * (1 - (1 - RIFLE.falloffMin) * t);
+/**
+ * Hit chance from distance alone (§4.6): 1 out to `accurateRange`, then
+ * 1 / (1 + ((d - accurateRange) / (halfAccuracyRange - accurateRange))^k).
+ * With the M1 rifle: 100% at 10 tiles, 50% at 15, 11% at 20, 4% at 25, 1% at 32. Never zero.
+ */
+export function accuracyAt(dist: number): number {
+  if (dist <= RIFLE.accurateRange) return 1;
+  const x = (dist - RIFLE.accurateRange) / (RIFLE.halfAccuracyRange - RIFLE.accurateRange);
+  return 1 / (1 + x ** RIFLE.accuracyFalloff);
+}
+
+/** Chance a shot hits: exposure accuracy × distance accuracy. */
+export function hitChance(visibleFraction: number, dist: number): number {
+  return exposureAccuracy(visibleFraction) * accuracyAt(dist);
 }
 
 /** Damage multiplier for a shot arriving at a bot with `heading` from `shooterPos` (§4.3). */

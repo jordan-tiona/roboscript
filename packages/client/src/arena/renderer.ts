@@ -215,7 +215,7 @@ export function drawArena(ctx: CanvasRenderingContext2D, opts: DrawOptions): voi
     ctx.globalAlpha = 0.08;
     ctx.beginPath();
     ctx.moveTo(cx, cy);
-    ctx.arc(cx, cy, Math.min(RIFLE.range, 3) * s, b.heading - RIFLE.arc, b.heading + RIFLE.arc);
+    ctx.arc(cx, cy, 3 * s, b.heading - RIFLE.arc, b.heading + RIFLE.arc);
     ctx.closePath();
     ctx.fill();
     ctx.globalAlpha = 1;

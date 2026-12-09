@@ -45,7 +45,7 @@ v1 (`C:\Users\Jordan\roboscript`, now `roboscript-v1`) followed Robocode too clo
 
 - **15 ticks per second** of game time. A 2–5 minute match is 1,800–4,500 ticks.
 - Tuning is in seconds, not ticks (`constants.ts` derives tick counts), so the tick rate only sets how often bots think.
-- **Pacing (tuned 2026-12-08)** with `node scripts/sim.mjs`, which plays seeded headless matches. Ten example bots on a 96×96 map last a median of about 2½ minutes. A lobby of only cautious bots lasts about 4½, often reaching the time limit.
+- **Pacing (tuned 2026-12-08)** with `node scripts/sim.mjs`, which plays seeded headless matches. With distance accuracy and damage 6, ten example bots on a 96×96 map last a median of about 2½ minutes (1¾–4¼). A lobby of only cautious bots lasts about 3 minutes.
 - The simulation runs as fast as the bots allow. Playback speed is separate from simulation speed: the local arena buffers ticks ahead of the viewer.
 - **Order of each tick:**
   1. Build each living bot's observation (what it can see this tick).
@@ -104,7 +104,7 @@ v1 (`C:\Users\Jordan\roboscript`, now `roboscript-v1`) followed Robocode too clo
   - Computed by casting rays from the observer's center to K sample points (e.g. 9) spread across the target's diameter, perpendicular to the line between them.
   - Rays stop at walls.
 - **Visibility is not symmetric.** A bot standing back from a corner sees more of a bot hugging the corner than that bot sees of it. This is intended: it rewards good positioning.
-- A bot is **seen** if `v > 0` and its center is within the **vision range of 32 tiles**, far beyond the rifle's 14. Walls limit sight much more often than distance does, and bots can watch fights they are not in.
+- A bot is **seen** if `v > 0` and its center is within the **vision range of 32 tiles**, well past the rifle's accurate range of 10. Walls limit sight much more often than distance does, and bots can watch fights they are not in.
 - Observations contain only bots that are seen this tick, with their position, velocity, heading, and `v`. Enemy health and shield are **hidden**, to be revisited later. Bots that are not seen don't appear at all. Remembering them is the bot's own job.
 
 ### 4.5 Cover **[Proposed]**
@@ -126,22 +126,29 @@ Cover is one-sided and only reduces fire, as decided. The proposal gets the one-
 
 The M1 weapon is deliberately the simplest possible. Later weapon categories are described in §11.
 
-- **Hitscan with perfect tracking.** The bot names a target in its request (`fire`, §5.2). The rifle fires whenever that target is seen, within range, and the weapon is off cooldown.
-- Range **14 tiles**. Cooldown **1.25 s** (19 ticks).
+- **Hitscan with perfect tracking.** The bot names a target in its request (`fire`, §5.2). The rifle fires whenever that target is seen, inside the firing arc, and the weapon is off cooldown.
+- **No hard range:** anything in view (up to 32 tiles) can be shot at, but accuracy falls off with distance (below). Cooldown **1.25 s** (19 ticks). Damage **6** per hit, the same at any distance.
 - **Firing arc: ±45°** around the heading (90° total). This matches the front-armor cone, so the bot you're shooting is also the one your armor faces.
   - Shooting one enemy while another flanks you is a real trade-off.
   - Strafing while shooting works.
   - Running away while shooting doesn't.
   - The arc is a property of each weapon. Later weapons can use a narrower arc (beams), a wider one (burst weapons), or none at all (lock-on missiles).
-- **Damage fall-off:** full damage (**8**) out to 5 tiles, falling linearly to **50%** at max range. Fall-off is what makes choosing your range matter.
-- **Accuracy from visibility:** hit chance `p = 2v / (1 + v)`:
+- **Accuracy from distance (decided 2026-12-08):** 100% out to **10 tiles**, then `1 / (1 + ((d − 10) / 5)³)`. It falls off sharply but never reaches zero, so pot shots at a fleeing bot or from far away stay possible but rarely land. Distance accuracy is the only range mechanic; the earlier damage fall-off was dropped so range isn't penalized twice.
+
+  | Distance | ≤10 | 12.5 | 15 | 17.5 | 20 | 25 | 32 |
+  |---|---|---|---|---|---|---|---|
+  | Accuracy | 100% | 89% | 50% | 23% | 11% | 4% | 1% |
+
+  Tunable with `RIFLE.accurateRange` (10), `halfAccuracyRange` (15) and `accuracyFalloff` (the exponent, 3).
+- **Accuracy from visibility:** `2v / (1 + v)`:
 
   | Visible | 100% | 75% | 50% | 25% | 10% |
   |---|---|---|---|---|---|
   | Hit chance | 100% | 86% | 67% | 40% | 18% |
 
   A half-hidden bot is still easy to hit; a bot with only a quarter showing is noticeably harder. The curve family `(1+a)v / (1+av)` can be tuned with `a`.
-- **Random hits (decided, for now).** Each shot is a seeded roll against `p`. A miss deals no damage, but it still triggers the cooldown and is reported to both the shooter and the target.
+- **Hit chance** is the product of the two: a half-hidden bot at 15 tiles is hit 67% × 50% = 33% of the time.
+- **Random hits (decided, for now).** Each shot is a seeded roll against the hit chance. A miss deals no damage, but it still triggers the cooldown and is reported to both the shooter and the target.
   - Fallback if playtests show too much noise in results: every shot deals `damage × p` with no roll.
 - Damage from a hit is then scaled by the target's front armor (§4.3).
 
@@ -152,7 +159,7 @@ The M1 weapon is deliberately the simplest possible. Later weapon categories are
 - Overflow damage carries through: a hit that breaks the shield applies the rest to health.
 - Called **shield** in the API, not "energy," so the name stays free for a later resource.
 - **Shield-break cue:** when a shield breaks, every bot that can see the target receives an event (§5.3). It's the only outward sign of an enemy's health.
-- Rough time to kill at close range, every hit landing, shooting at the side: 130 effective HP at 22.5 DPS ≈ 5.8 s. Against the front armor it's about 7.2 s. Tune from there.
+- Rough time to kill within 10 tiles, every hit landing, shooting at the side: 130 effective HP at 4.8 DPS ≈ 27 s (22 hits). Against the front armor it's about 34 s. One-on-one fights are long by design; in a free-for-all, third parties usually decide them.
 
 ### 4.8 End of match
 
@@ -208,8 +215,8 @@ interface Request {
 - **`this.request` can be read and written directly.** Each tick the engine counts `ahead`, `strafe` and `turn` down toward zero, so reading them shows what's left. The same object is what crosses between the worker and the engine, and what the inspector panel displays.
 - **Convenience setters write into the same fields:** `setForward(d)`, `setReverse(d)`, `setStrafeLeft(d)`, `setStrafeRight(d)`, `setTurnLeft(a)`, `setTurnRight(a)`, `setSpeed(v)`, `fire(target)`, `holdFire()`, `stop()` (clears `ahead`, `strafe` and `turn`).
 - **Writing replaces; it never adds.** Within a tick, the last write to a field wins. Signed axes mean opposite directions can't conflict: forward 10 plus reverse 20 is simply `ahead: -10`. Adding is explicit: `this.request.ahead += 5`.
-- **Impossible actions are ignored.** Firing on cooldown, out of range, outside the firing arc, or at a target that isn't visible does nothing. In the test arena the console shows a dim note (e.g. `fire ignored: target 62° outside arc`); ladder matches stay silent. A target outside the arc **stays** the standing `fire` order, so the gun fires as soon as the bot turns to face it.
-- **`fire` is a standing order:** keep shooting this bot whenever the gun is ready and the target is visible and in range. It **clears itself when the target leaves view** (alongside `onEnemyLost`), so a bot never resumes firing at someone without deciding to.
+- **Impossible actions are ignored.** Firing on cooldown, outside the firing arc, or at a target that isn't visible does nothing. In the test arena the console shows a dim note (e.g. `fire ignored: target 62° outside arc`); ladder matches stay silent. A target outside the arc **stays** the standing `fire` order, so the gun fires as soon as the bot turns to face it.
+- **`fire` is a standing order:** keep shooting this bot whenever the gun is ready and the target is visible and in the arc. It **clears itself when the target leaves view** (alongside `onEnemyLost`), so a bot never resumes firing at someone without deciding to.
 - **Helpers are just writers.** `goTo` rewrites `ahead` and `turn` every tick while it's active. `faceToward` sets `turn` once.
 - **An overrun tick** (§5.6) discards that tick's changes, and the previous standing orders continue.
 
@@ -243,7 +250,7 @@ interface Request {
 | 4 | `onMissedBy(e)` | Victim | `attackerId`, `from`, `angle`. Being shot at still reveals where the attacker is. |
 | 5 | `onShieldBroken(e)` | Self | `overflow` (damage that went through to health) |
 | 6 | `onShieldRestored()` | Self | Shield fully regenerated |
-| 7 | `onShotHit(e)` | Shooter | `target` (snapshot), `damage` (nominal, after fall-off and armor), `hitChance`. **Not** split into shield and health damage. |
+| 7 | `onShotHit(e)` | Shooter | `target` (snapshot), `damage` (nominal, after armor), `hitChance`. **Not** split into shield and health damage. |
 | 8 | `onShotMissed(e)` | Shooter | `target`, `hitChance` |
 | 9 | `onEnemyShieldBroken(e)` | Everyone who sees the target | `enemy`, `byYou`, plus `attackerId` if the attacker is also visible |
 | 10 | `onEnemyDestroyed(e)` | Everyone who sees it, including the killer | `enemy`, `byYou` |
@@ -379,7 +386,7 @@ export default class Opportunist extends Robot {
 | `faceToward(pointOrEnemy)` | Sets `turn` to the shortest angle from the current heading to the target (an enemy snapshot gives its position at that tick). Facing a moving target means calling it every tick |
 | `nearestEnemy()` | Nearest *visible* enemy |
 | `maxSpeedToward(angle)`, `armorFrom(point)` | Expose the movement and armor formulas |
-| `hitChance(enemy)`, `damageAt(distance)`, `inArc(pointOrEnemy)` | Expose the combat formulas and the firing arc so bots can reason about trades |
+| `hitChance(enemy)` (visibility × distance), `accuracyAt(distance)`, `inArc(pointOrEnemy)` | Expose the combat formulas and the firing arc so bots can reason about trades |
 | `canSee(point)`, `visibleFraction(from, to)` | The engine's own line-of-sight code, for planning and finding cover |
 | `distance`, `angleTo`, vector helpers | Exported from `roboscript` |
 
