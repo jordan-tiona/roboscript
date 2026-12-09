@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { ArenaPane } from "./arena/ArenaPane";
 import { CodePane } from "./editor/CodePane";
-import { syncModels } from "./editor/monaco";
 import type { Path, Workspace } from "./workspace/store";
 
 type Pane = "code" | "arena";
@@ -33,9 +32,8 @@ export function App({ workspace }: { workspace: Workspace }) {
   const [active, setActive] = useState<Path | null>(tabs[0] ?? null);
   const narrow = useMediaQuery("(max-width: 1279px)");
 
-  // Keep Monaco models and open tabs in step with the workspace.
+  // Keep open tabs in step with the workspace (the editor keeps its own models in step).
   useEffect(() => {
-    syncModels(workspace);
     setTabs((t) => t.filter((p) => workspace.read(p)));
     setActive((a) => (a && !workspace.read(a) ? null : a));
   }, [workspace, version]);

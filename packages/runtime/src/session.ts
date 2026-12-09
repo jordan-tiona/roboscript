@@ -6,13 +6,23 @@ import type { HostMessage, WorkerMessage } from "./protocol.js";
 const now = (): number => (typeof performance !== "undefined" ? performance.now() : Date.now());
 
 /**
+ * The file name bot code runs under, so stack frames from it can be told apart and mapped
+ * back to the player's source with the bundle's source map. Line numbers in those frames
+ * are the bundle's own: the wrapper below adds no lines before the code.
+ */
+export const BOT_SOURCE_URL = "roboscript-bot.js";
+
+/**
  * Turn a bundled bot script into a bot instance. The bundle is an IIFE that assigns its
  * module exports to `__bot`, with `import … from "roboscript"` bound to `__roboscript`.
  */
 export function instantiateBot(code: string): Robot {
-  const factory = new Function("__roboscript", `${code}\n;return typeof __bot === "undefined" ? undefined : __bot;`) as (
-    roboscript: typeof api,
-  ) => { default?: unknown } | undefined;
+  // Indirect eval runs in the global scope, like new Function, but without the lines that
+  // new Function adds before the body, which would shift every line number.
+  const source =
+    `(function (__roboscript) {${code}\n;return typeof __bot === "undefined" ? undefined : __bot;\n})` +
+    `\n//# sourceURL=${BOT_SOURCE_URL}`;
+  const factory = (0, eval)(source) as (roboscript: typeof api) => { default?: unknown } | undefined;
   const mod = factory(api);
   const Cls = mod?.default;
   if (typeof Cls !== "function" || !(Cls.prototype instanceof Robot)) {

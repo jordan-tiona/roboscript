@@ -465,7 +465,7 @@ Helpers are ordinary code running on the bot's own CPU budget. A bot that writes
   - Random seed.
 - **Fog-of-war toggle** shows the map from the followed bot's line of sight (your bot's in whole-map view). It switches off once that bot is eliminated.
 - **Console** in the bottom ¼: the player's bot's logs and errors, tagged with tick numbers and filterable. **[Proposed]** A dropdown to show logs from any bot in the lobby, since all of them are the player's own code locally.
-- **[Proposed]** A collapsible inspector showing the player's bot's health, shield, cooldown, and the tick's request. It's the same component as the replay drawer later.
+- An inspector showing the followed bot's health, shield, gun cooldown, position, heading, speed, and its request after the tick (your bot's in whole-map view). It's the same component as the replay drawer later.
 
 ## 9. Tech stack
 

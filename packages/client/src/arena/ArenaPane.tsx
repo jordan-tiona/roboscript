@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { MAX_HEALTH, MAX_SHIELD } from "@roboscript/engine";
+import { Inspector } from "./Inspector";
 import type { BotCandidate, Workspace } from "../workspace/store";
 import { Console } from "./Console";
 import { MatchController, type Speed } from "./match";
@@ -60,14 +60,15 @@ export function ArenaPane({ workspace, candidates }: Props) {
 
   useEffect(() => () => controller.current?.dispose(), []);
 
-  // Keep settings valid as bots are added, renamed or deleted.
+  // Keep settings valid as bots are renamed or deleted. A file that only stops looking like
+  // a bot while it's being edited stays picked: the build says what's wrong if it's started.
   useEffect(() => {
     setSettings((s) => {
-      const valid = new Set(candidates.map((c) => c.path));
-      if (valid.has(s.player) && s.opponents.every((p) => valid.has(p))) return s;
+      const exists = (p: string) => workspace.read(p) !== undefined;
+      if (exists(s.player) && s.opponents.every(exists)) return s;
       return loadSettings(candidates);
     });
-  }, [candidates]);
+  }, [workspace, candidates]);
 
   // Animation loop: advance playback, draw, and refresh the UI about 10 times a second.
   useEffect(() => {
@@ -129,7 +130,10 @@ export function ArenaPane({ workspace, candidates }: Props) {
   };
 
   const frame = ctl?.currentFrame;
-  const me = frame?.bots[0];
+  // The inspector shows the bot the camera follows (your bot in whole-map view).
+  const inspectedId = camera.kind === "follow" ? camera.botId : 0;
+  const inspected = frame?.bots[inspectedId];
+  const inspectedInfo = ctl?.bots[inspectedId];
   const alive = frame?.bots.filter((b) => b.alive).length ?? 0;
   const winner = ctl?.playbackDone && ctl.result ? ctl.result.placements.filter((p) => p.place === 1) : null;
 
@@ -172,17 +176,8 @@ export function ArenaPane({ workspace, candidates }: Props) {
             <p className="muted">{settings.opponents.length + 1} bots on {settings.map}. Change bots and map in Settings.</p>
           </div>
         )}
-        {me && ctl && (
-          <div className="inspector">
-            <div className="inspector-name" style={{ color: ctl.bots[0]?.color }}>{ctl.bots[0]?.name}</div>
-            <div className="bar"><span style={{ width: `${(me.health / MAX_HEALTH) * 100}%` }} className="bar-health" /></div>
-            <div className="inspector-row">Health {me.health.toFixed(0)} / {MAX_HEALTH}</div>
-            <div className="bar"><span style={{ width: `${(me.shield / MAX_SHIELD) * 100}%` }} className="bar-shield" /></div>
-            <div className="inspector-row">Shield {me.shield.toFixed(0)} / {MAX_SHIELD}</div>
-            <div className="inspector-row muted">
-              ({me.x.toFixed(1)}, {me.y.toFixed(1)}) · {((me.heading * 180) / Math.PI).toFixed(0)}° · sees {frame.seen[0]?.length ?? 0}
-            </div>
-          </div>
+        {inspected && inspectedInfo && ctl && (
+          <Inspector info={inspectedInfo} bot={inspected} sees={frame.seen[inspectedId]?.length ?? 0} bots={ctl.bots} />
         )}
         {winner && ctl && (
           <div className="arena-result">

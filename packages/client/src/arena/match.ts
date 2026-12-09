@@ -1,6 +1,7 @@
 import { GameMap, Simulation, TICKS_PER_SECOND, type BotId, type Frame, type MatchResult } from "@roboscript/engine";
 import { MatchRunner, WorkerConnection, type MatchLogLine } from "@roboscript/runtime";
 import { bundleBot } from "../build/bundle";
+import { remapStack, type SourceMap } from "../build/sourcemap";
 import { findMap } from "../maps";
 import { EXAMPLES } from "../workspace/examples";
 import { basename, type Path, type Workspace } from "../workspace/store";
@@ -69,12 +70,12 @@ export class MatchController {
     await workspace.flush();
     const files = workspace.snapshot();
     for (const e of EXAMPLES) files.set(e.path, e.content);
-    const builds = new Map<Path, string>();
+    const builds = new Map<Path, { code: string; map: SourceMap }>();
     for (const path of new Set(entries)) {
       const out = await bundleBot(path, files);
       if (this.disposed) return;
       if (!out.ok) return this.fail(`Build failed for ${path}:\n${out.errors.join("\n")}`);
-      builds.set(path, out.code);
+      builds.set(path, out);
     }
 
     const mapData = findMap(settings.map);
@@ -89,9 +90,14 @@ export class MatchController {
     const conns = entries.map(
       () => new WorkerConnection(() => new Worker(new URL("./botWorker.ts", import.meta.url), { type: "module" })),
     );
-    this.runner = new MatchRunner(sim, conns, { onLog: (line) => this.logs.push(line) });
+    // Error stacks point into the bundle; show the player's files and lines instead.
+    const onLog = (line: MatchLogLine) => {
+      const map = builds.get(entries[line.botId]!)?.map;
+      this.logs.push(map ? { ...line, text: remapStack(line.text, map) } : line);
+    };
+    this.runner = new MatchRunner(sim, conns, { onLog });
     this.status = "running";
-    await this.runner.start(entries.map((p) => builds.get(p)!));
+    await this.runner.start(entries.map((p) => builds.get(p)!.code));
 
     while (!sim.over && !this.disposed) {
       if (this.frames.length - this.cursor > MAX_AHEAD) {

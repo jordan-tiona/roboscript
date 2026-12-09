@@ -10,7 +10,6 @@
     "typecheck": "node ../../scripts/build-dts.mjs && tsc -p ."
   },
   "dependencies": {
-    "@monaco-editor/react": "^4.7.0",
     "@roboscript/engine": "workspace:*",
     "@roboscript/runtime": "workspace:*",
     "esbuild-wasm": "^0.28.2",

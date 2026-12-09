@@ -146,6 +146,7 @@ export class Simulation {
   frame(): Frame {
     const bots: BotFrame[] = this.bots.map((b) => ({
       id: b.id, x: b.pos.x, y: b.pos.y, heading: b.heading, health: b.health, shield: b.shield, alive: b.alive,
+      gunCooldown: b.gunCooldown, speed: Math.hypot(b.vel.x, b.vel.y), request: { ...b.request },
     }));
     const seen: Record<BotId, BotId[]> = {};
     for (const [observer, map] of this.seen) seen[observer] = [...map.keys()];

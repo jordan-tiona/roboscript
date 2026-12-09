@@ -108,6 +108,12 @@ export interface BotFrame {
   readonly health: number;
   readonly shield: number;
   readonly alive: boolean;
+  /** Ticks until the gun can fire again (0 = ready). */
+  readonly gunCooldown: number;
+  /** Speed in tiles/s. */
+  readonly speed: number;
+  /** The bot's standing orders after this tick: what's left of ahead, strafe and turn, and its fire target. */
+  readonly request: Readonly<Request>;
 }
 
 export interface ShotFrame {

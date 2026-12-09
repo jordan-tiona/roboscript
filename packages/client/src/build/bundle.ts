@@ -1,6 +1,7 @@
 import * as esbuild from "esbuild-wasm";
 import wasmURL from "esbuild-wasm/esbuild.wasm?url";
 import { dirname, normalizePath, type Path } from "../workspace/store";
+import { SourceMap } from "./sourcemap";
 
 let ready: Promise<void> | null = null;
 function init(): Promise<void> {
@@ -8,7 +9,8 @@ function init(): Promise<void> {
   return ready;
 }
 
-export type BuildResult = { ok: true; code: string } | { ok: false; errors: string[] };
+/** `map` maps the bundle back to the workspace files, for runtime error stacks. */
+export type BuildResult = { ok: true; code: string; map: SourceMap } | { ok: false; errors: string[] };
 
 const EXTENSIONS = ["", ".ts", ".js", "/index.ts", "/index.js"];
 
@@ -68,12 +70,16 @@ export async function bundleBot(entry: Path, files: ReadonlyMap<Path, string>): 
       globalName: "__bot",
       target: "es2022",
       keepNames: true,
+      sourcemap: "external",
+      sourcesContent: false,
+      outfile: "bot.js", // names the outputs; nothing is written
       logLevel: "silent",
       plugins: [plugin],
     });
-    const out = result.outputFiles[0];
-    if (!out) return { ok: false, errors: ["Build produced no output"] };
-    return { ok: true, code: out.text };
+    const out = result.outputFiles.find((f) => f.path.endsWith(".js"));
+    const map = result.outputFiles.find((f) => f.path.endsWith(".js.map"));
+    if (!out || !map) return { ok: false, errors: ["Build produced no output"] };
+    return { ok: true, code: out.text, map: new SourceMap(JSON.parse(map.text)) };
   } catch (err) {
     const failure = err as esbuild.BuildFailure;
     if (Array.isArray(failure.errors)) {

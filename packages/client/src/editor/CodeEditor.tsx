@@ -1,5 +1,5 @@
-import { useEffect, useRef } from "react";
-import { monaco, uriFor } from "./monaco";
+import { useEffect, useRef, useSyncExternalStore } from "react";
+import { monaco, syncModels, uriFor } from "./monaco";
 import type { Path, Workspace } from "../workspace/store";
 
 interface Props {
@@ -8,8 +8,16 @@ interface Props {
   readOnly: boolean;
 }
 
-/** One Monaco editor; switches between the workspace's models as the active tab changes. */
+/**
+ * One Monaco editor; switches between the workspace's models as the active tab changes.
+ * Loaded lazily (see CodePane), so Monaco stays out of the startup bundle.
+ */
 export function CodeEditor({ workspace, path, readOnly }: Props) {
+  // Keep one Monaco model per file in step with the workspace. Declared first, so the
+  // models exist before the effects below look them up.
+  const version = useSyncExternalStore(workspace.subscribe, workspace.getVersion);
+  useEffect(() => syncModels(workspace), [workspace, version]);
+
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const viewStates = useRef(new Map<Path, monaco.editor.ICodeEditorViewState | null>());
