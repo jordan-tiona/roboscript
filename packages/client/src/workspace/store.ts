@@ -41,6 +41,7 @@ export class Workspace {
   private folders = new Set<Path>();
   private readonly timers = new Map<Path, ReturnType<typeof setTimeout>>();
   private readonly listeners = new Set<() => void>();
+  private readonly moveListeners = new Set<(from: Path, to: Path) => void>();
   private version = 0;
 
   private constructor(private readonly db: IDBPDatabase) {}
@@ -75,6 +76,12 @@ export class Workspace {
   };
 
   getVersion = (): number => this.version;
+
+  /** Called when a file or folder is renamed or moved, before subscribers hear of the change. */
+  onMove(fn: (from: Path, to: Path) => void): () => void {
+    this.moveListeners.add(fn);
+    return () => this.moveListeners.delete(fn);
+  }
 
   private changed(): void {
     this.version++;
@@ -128,6 +135,25 @@ export class Workspace {
     return this.files.has(path) || this.folderPaths().includes(path) || path === EXAMPLES_DIR;
   }
 
+  isFolder(path: Path): boolean {
+    return path === EXAMPLES_DIR || this.folderPaths().includes(path);
+  }
+
+  /**
+   * A free path for `name` in folder `dir`: the name itself, or with " copy", " copy 2", …
+   * before the extension.
+   */
+  freePath(dir: Path, name: string): Path {
+    const join = (n: string) => (dir ? `${dir}/${n}` : n);
+    if (!this.exists(join(name))) return join(name);
+    const dot = name.lastIndexOf(".");
+    const [stem, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
+    for (let n = 1; ; n++) {
+      const candidate = join(`${stem} copy${n > 1 ? ` ${n}` : ""}${ext}`);
+      if (!this.exists(candidate)) return candidate;
+    }
+  }
+
   // ── Writing ────────────────────────────────────────────────────────────────
 
   /** Update a file's content; saved after a short pause in typing. */
@@ -175,6 +201,7 @@ export class Workspace {
     this.assertWritable(to);
     if (from === to) return;
     if (this.exists(to)) throw new Error(`"${to}" already exists`);
+    if (to.startsWith(`${from}/`)) throw new Error(`Can't move "${from}" into itself`);
     await this.flush();
     const tx = this.db.transaction(["files", "folders"], "readwrite");
     const moves: [Path, Path][] = [];
@@ -195,6 +222,38 @@ export class Workspace {
         void tx.objectStore("folders").delete(f);
         void tx.objectStore("folders").put(true, to + f.slice(from.length));
       }
+    }
+    await tx.done;
+    for (const fn of this.moveListeners) fn(from, to);
+    this.changed();
+  }
+
+  /** Copy a file, or a folder and everything inside it, to `to`. Examples can be copied out. */
+  async copy(from: Path, to: Path): Promise<void> {
+    to = normalizePath(to);
+    this.assertWritable(to);
+    if (this.exists(to)) throw new Error(`"${to}" already exists`);
+    if (to.startsWith(`${from}/`)) throw new Error(`Can't copy "${from}" into itself`);
+    await this.flush();
+    const files: [Path, string][] = [];
+    const folders: Path[] = [];
+    const sources = [...this.files].concat(EXAMPLES.map((e) => [e.path, e.content] as [Path, string]));
+    for (const [p, content] of sources) {
+      if (p === from || p.startsWith(`${from}/`)) files.push([to + p.slice(from.length), content]);
+    }
+    if (this.isFolder(from)) {
+      folders.push(to);
+      for (const f of this.folderPaths()) if (f.startsWith(`${from}/`)) folders.push(to + f.slice(from.length));
+    }
+    if (files.length === 0 && folders.length === 0) throw new Error(`"${from}" doesn't exist`);
+    const tx = this.db.transaction(["files", "folders"], "readwrite");
+    for (const [p, content] of files) {
+      this.files.set(p, content);
+      void tx.objectStore("files").put(content, p);
+    }
+    for (const f of folders) {
+      this.folders.add(f);
+      void tx.objectStore("folders").put(true, f);
     }
     await tx.done;
     this.changed();

@@ -80,7 +80,7 @@ v1 (`C:\Users\Jordan\roboscript`, now `roboscript-v1`) followed Robocode too clo
 ### 4.3 Bots and movement
 
 - A bot is a circle of radius **0.4 tiles**, so it fits through a one-tile corridor.
-- **[Proposed]** Each bot has a body **heading** that turns at up to **120°/s** (8° per tick).
+- Each bot has a body **heading** that turns at up to **120°/s** (8° per tick).
 - Movement is requested **relative to the body**, as amounts still to complete (§5.2):
   - `ahead`: distance forward (+) or backward (−).
   - `strafe`: distance to the right (+) or left (−).
@@ -117,9 +117,9 @@ v1 (`C:\Users\Jordan\roboscript`, now `roboscript-v1`) followed Robocode too clo
 - A bot is **seen** if `v > 0` and its center is within the **vision range of 96 tiles**, about 3× the rifle's accurate range of 30. Walls limit sight much more often than distance does, and bots can watch fights they are not in.
 - Observations contain only bots that are seen this tick, with their position, velocity, heading, and `v`. Enemy health and shield are **hidden**, to be revisited later. Bots that are not seen don't appear at all. Remembering them is the bot's own job.
 
-### 4.5 Cover **[Proposed]**
+### 4.5 Cover
 
-Cover is one-sided and only reduces fire, as decided. The proposal gets the one-sidedness from geometry alone, with no facing direction:
+Cover is one-sided and only reduces fire. It gets the one-sidedness from geometry alone, with no facing direction:
 
 - A ray that passes through a cover tile is **partly blocked**, counting as only `1 − COVER_BLOCK` (start at 0.6 blocked), but only if:
   - the cover tile is within `COVER_REACH` (1.5 tiles) of the **target**, and
@@ -479,26 +479,33 @@ Helpers are ordinary code running on the bot's own CPU budget. A bot that writes
 
 ### 8.1 Layout
 
-- Two panes: **code** and **arena**. One pane has focus and takes ¾ of the width at 1080p and above; the other takes ¼. A button swaps which pane has focus.
-- Below a breakpoint (about 1280 px wide), the focused pane takes the full width and the other becomes a toggle.
+- Two panes side by side: **code** and **arena**, split by a **draggable divider**. The code pane starts at ¼ of the width. Neither pane goes below 260 px, and the split is remembered. Double-click the divider to reset it; arrow keys move it when it has focus (Shift for bigger steps).
+- Below a breakpoint (about 1280 px wide), one pane fills the screen, and an icon button in the header switches to the other. Opening a file switches to the code pane.
 
 ### 8.2 Code pane
 
-- A tab bar: the leftmost tab is the **file explorer** (create, rename, move, delete files and folders). The other tabs are open files.
+- A tab bar: the leftmost tab is the **file explorer**. The other tabs are open files, and they follow files that are renamed or moved.
+- **The explorer** works like a desktop file browser:
+  - Click to select, Ctrl/⌘-click to add to the selection, Shift-click for a range.
+  - A right-click menu: open, new file, new folder, cut, copy, paste, duplicate, rename, delete, copy path. Examples offer "Copy to workspace".
+  - Keyboard: arrows to move and expand, Enter to open, F2 to rename, Delete, and Ctrl/⌘ + C, X, V, D and A.
+  - Drag to move into a folder; hold Ctrl or Alt to copy. Dragging an example copies it. Text files (`.ts`, `.js`, `.json`, `.md`, `.txt`) dragged in from the computer are added.
+  - Names are edited in place. Copies that would clash get " copy", " copy 2", and so on.
 - Double-clicking a file in the explorer opens it in a new tab, or switches to its tab if it's already open.
 - The editor provides TypeScript language services (autocomplete, errors, hover docs) against the `roboscript` type definitions.
 
 ### 8.3 Arena pane
 
-- Canvas rendering of the map, bots, shots, health and shield bars. The camera follows your bot by default, zoomed a little past its accurate range; scroll to zoom out as far as the whole map. It can follow any other bot or show the whole map. Dashed rings mark the followed bot's accurate range and vision range, and a minimap shows the whole map with the on-screen area outlined. The zone is drawn on both (§4.8).
+- Canvas rendering of the map, bots, shots, health and shield bars. The camera follows your bot by default, zoomed a little past its accurate range; scroll to zoom out as far as the whole map. It can follow any other bot or show the whole map.
+- **Free camera:** dragging the view breaks away from the followed bot. Scrolling then zooms around the pointer, clicking or dragging on the minimap moves the view there, and clicking a bot follows it. Dashed rings mark the followed bot's accurate range and vision range, and a minimap shows the whole map with the on-screen area outlined. The zone is drawn on both (§4.8).
 - **Controls:** start, pause, single-step one tick, restart, and speed (1/8× to 8×, plus "as fast as possible").
 - **Settings dialog:**
   - Map.
   - The player's bot (any detected bot in the workspace).
   - Up to 9 opponents: example bots or the player's other bots. The same bot may appear more than once.
   - Random seed.
-- **Fog-of-war toggle** shows the map from the followed bot's line of sight (your bot's in whole-map view). It switches off once that bot is eliminated.
-- **Console** in the bottom ¼: the player's bot's logs and errors, tagged with tick numbers and filterable. **[Proposed]** A dropdown to show logs from any bot in the lobby, since all of them are the player's own code locally.
+- **Fog-of-war toggle** shows the map from the followed bot's line of sight (your bot's in whole-map and free view). It switches off once that bot is eliminated.
+- **Console** in the bottom ¼: the player's bot's logs and errors, tagged with tick numbers and filterable. A dropdown to show logs from any bot in the lobby, since all of them are the player's own code locally.
 - An inspector showing the followed bot's health, shield, gun cooldown, position, heading, speed, and its request after the tick (your bot's in whole-map view). It's the same component as the replay drawer later.
 
 ## 9. Tech stack
@@ -579,6 +586,8 @@ Recorded here so nothing from the original draft is lost.
 - `goTo` uses only `turn` and `ahead`, turning first.
 - Weapons have a firing arc; the M1 rifle's is ±45°, matching the front-armor cone.
 
-**Open:**
-1. The movement and armor model in §4.3: are front armor, speed by direction, and the numbers right?
-2. Cover tuning: `COVER_BLOCK`, `COVER_REACH`, and whether cover should also slow bots crossing near it.
+**Decided (2026-12-10):**
+- The movement and armor model in §4.3 and the cover rules in §4.5 stand for M1. Both get retuned as weapons and pickups arrive.
+- The body heading, geometric cover, and the console's any-bot dropdown are accepted.
+
+**Open:** none for M1.

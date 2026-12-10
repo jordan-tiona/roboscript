@@ -4,10 +4,24 @@ import {
 } from "@roboscript/engine";
 import type { BotInfo } from "./match";
 
-/** What the camera looks at. */
+/** What the camera looks at: a bot, the whole map, or a spot the user dragged to. */
 export type Camera =
   | { readonly kind: "follow"; readonly botId: BotId }
-  | { readonly kind: "map" };
+  | { readonly kind: "map" }
+  | { readonly kind: "free"; readonly x: number; readonly y: number };
+
+/** What was drawn, in canvas (device) pixels, so the pane can turn pointer positions into map positions. */
+export interface DrawnView {
+  /** Map position at the canvas center, and device pixels per tile. */
+  readonly cx: number;
+  readonly cy: number;
+  readonly scale: number;
+  /** The minimap's top-left corner and pixels per tile, if one was drawn. */
+  readonly minimap: { readonly x: number; readonly y: number; readonly k: number } | null;
+  /** Bots drawn this frame, with their radius on screen. */
+  readonly bots: readonly { readonly id: BotId; readonly x: number; readonly y: number }[];
+  readonly botRadius: number;
+}
 
 /** Default follow-camera view radius in tiles (half the shorter side): a little past accurate range. */
 export const DEFAULT_VIEW_RADIUS = Math.round(RIFLE.accurateRange * 1.4);
@@ -24,9 +38,9 @@ export interface DrawOptions {
   readonly bots: readonly BotInfo[];
   readonly playerId: BotId;
   readonly camera: Camera;
-  /** Follow camera zoom: tiles from the bot to the nearest edge of the view. */
+  /** Follow and free camera zoom: tiles from the view's center to its nearest edge. */
   readonly viewRadius: number;
-  /** Show only what the followed bot (or your bot, in map view) can see. */
+  /** Show only what the followed bot (or your bot, in map and free view) can see. */
   readonly fog: boolean;
   /** Device pixels per CSS pixel, for sizing overlays. */
   readonly dpr: number;
@@ -221,7 +235,7 @@ function lerpBot(a: BotFrame, b: BotFrame | undefined, t: number): BotFrame {
 // ── Drawing ──────────────────────────────────────────────────────────────────
 
 /** Draw one interpolated frame of the arena. */
-export function drawArena(ctx: CanvasRenderingContext2D, opts: DrawOptions): void {
+export function drawArena(ctx: CanvasRenderingContext2D, opts: DrawOptions): DrawnView {
   const { map, from, to, t, bots, playerId, camera, dpr } = opts;
   const { width, height } = ctx.canvas;
   const current = from.bots.map((b) => lerpBot(b, to.bots[b.id], t));
@@ -235,6 +249,10 @@ export function drawArena(ctx: CanvasRenderingContext2D, opts: DrawOptions): voi
     s = Math.min(width, height) / (2 * opts.viewRadius);
     cx = followed.x;
     cy = followed.y;
+  } else if (camera.kind === "free") {
+    s = Math.min(width, height) / (2 * opts.viewRadius);
+    cx = camera.x;
+    cy = camera.y;
   } else {
     s = Math.min(width / map.width, height / map.height);
     cx = map.width / 2;
@@ -403,11 +421,13 @@ export function drawArena(ctx: CanvasRenderingContext2D, opts: DrawOptions): voi
   }
 
   // Minimap, unless the whole map is already on screen.
-  if (camera.kind === "follow") {
-    drawMinimap(ctx, opts, current, visible, fogImage, safe, {
-      x0: -ox / s, y0: -oy / s, x1: (width - ox) / s, y1: (height - oy) / s,
-    });
-  }
+  const minimap = camera.kind === "map" ? null : drawMinimap(ctx, opts, current, visible, fogImage, safe, {
+    x0: -ox / s, y0: -oy / s, x1: (width - ox) / s, y1: (height - oy) / s,
+  });
+  return {
+    cx, cy, scale: s, minimap, botRadius: r,
+    bots: current.filter((b) => b.alive && visible.has(b.id)).map((b) => ({ id: b.id, x: b.x, y: b.y })),
+  };
 }
 
 function drawMinimap(
@@ -418,7 +438,7 @@ function drawMinimap(
   fogImage: HTMLCanvasElement | null,
   safe: Circle,
   view: { x0: number; y0: number; x1: number; y1: number },
-): void {
+): { x: number; y: number; k: number } {
   const { map, bots, dpr } = opts;
   const size = Math.round(Math.min(220 * dpr, Math.min(ctx.canvas.width, ctx.canvas.height) * 0.3));
   const mx = 10 * dpr;
@@ -448,4 +468,5 @@ function drawMinimap(
     ctx.arc(mx + b.x * k, my + b.y * k, (b.id === opts.playerId ? 3 : 2.2) * dpr, 0, Math.PI * 2);
     ctx.fill();
   }
+  return { x: mx, y: my, k };
 }
