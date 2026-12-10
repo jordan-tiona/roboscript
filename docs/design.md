@@ -497,6 +497,8 @@ Helpers are ordinary code running on the bot's own CPU budget. A bot that writes
 ### 8.3 Arena pane
 
 - Canvas rendering of the map, bots, shots, health and shield bars. The camera follows your bot by default, zoomed a little past its accurate range; scroll to zoom out as far as the whole map. It can follow any other bot or show the whole map.
+- **Shots** are drawn as a bullet streak flying down the firing line at 240 tiles/s, sized in tiles so it scales with zoom, with an impact burst where it lands. The hit or miss is already decided when the gun fires, so this is only a picture of it: a hit's streak homes on the target's current position, and a miss flies a little wide and carries on until it strikes a wall or runs 40 tiles past the target. Health drops when the gun fires, slightly before a long shot's streak arrives.
+- **Art direction (later):** the body-relative movement (turning, strafing, slower backward) reads as bipedal walker mechs, so that is the intended look once bots get proper art.
 - **Free camera:** dragging the view breaks away from the followed bot. Scrolling then zooms around the pointer, clicking or dragging on the minimap moves the view there, and clicking a bot follows it. Dashed rings mark the followed bot's accurate range and vision range, and a minimap shows the whole map with the on-screen area outlined. The zone is drawn on both (§4.8).
 - **Controls:** start, pause, single-step one tick, restart, and speed (1/8× to 8×, plus "as fast as possible").
 - **Settings dialog:**

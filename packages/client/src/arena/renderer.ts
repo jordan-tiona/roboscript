@@ -1,5 +1,5 @@
 import {
-  angleDiff, BOT_RADIUS, MAX_HEALTH, MAX_SHIELD, RIFLE, Tile, VISION_RANGE,
+  angleDiff, BOT_RADIUS, MAX_HEALTH, MAX_SHIELD, RIFLE, Tile, traceTiles, VISION_RANGE,
   type BotFrame, type BotId, type Circle, type Frame, type GameMap, type ShotFrame, type ZoneState,
 } from "@roboscript/engine";
 import type { BotInfo } from "./match";
@@ -232,6 +232,123 @@ function lerpBot(a: BotFrame, b: BotFrame | undefined, t: number): BotFrame {
   };
 }
 
+// ── Shots ────────────────────────────────────────────────────────────────────
+//
+// Hits and misses are decided when the gun fires; the streak is only a picture
+// of it. A hit's streak homes on where its target is now, so it always lands on
+// the bot. A miss flies a little wide of the target and on past it until it
+// strikes a wall or runs out of range.
+
+/** Streak speed, in tiles per tick (240 tiles/s). */
+const BULLET_SPEED = 16;
+/** Streak length in tiles, so it scales with zoom, and its floor in CSS pixels. */
+const STREAK_TILES = 1.4;
+const STREAK_MIN_PX = 5;
+/** How far a miss can carry past its target before it fades out. */
+const MISS_CARRY = 40;
+/** Length of the impact flash, in ticks. */
+const IMPACT_TICKS = 4;
+/** Frames of shots the pane must pass in so every streak and impact can finish. */
+export const SHOT_TRAIL_FRAMES = Math.ceil((VISION_RANGE + MISS_CARRY) / BULLET_SPEED + IMPACT_TICKS) + 1;
+
+/** A miss's straight path: where it starts, its direction, how far it goes, and whether it ends on a wall. */
+interface MissPath {
+  readonly ux: number;
+  readonly uy: number;
+  readonly length: number;
+  readonly wall: boolean;
+}
+
+const missPaths = new WeakMap<ShotFrame, MissPath>();
+
+function missPath(map: GameMap, shot: ShotFrame): MissPath {
+  const cached = missPaths.get(shot);
+  if (cached) return cached;
+  const dx = shot.to.x - shot.from.x;
+  const dy = shot.to.y - shot.from.y;
+  const dist = Math.hypot(dx, dy) || 1;
+  // Wide of the target by a bit more than a bot's radius, to one side or the other.
+  const side = (shot.shooter + shot.target) % 2 ? 1 : -1;
+  const off = BOT_RADIUS * 2.2 * side;
+  const ax = shot.to.x + (-dy / dist) * off;
+  const ay = shot.to.y + (dx / dist) * off;
+  const aim = Math.hypot(ax - shot.from.x, ay - shot.from.y) || 1;
+  const ux = (ax - shot.from.x) / aim;
+  const uy = (ay - shot.from.y) / aim;
+  const max = aim + MISS_CARRY;
+  let length = max;
+  let wall = false;
+  traceTiles(shot.from.x, shot.from.y, shot.from.x + ux * max, shot.from.y + uy * max, (tx, ty) => {
+    if (map.tile(tx, ty) !== Tile.Wall) return false;
+    // Where the ray enters this tile (slab method).
+    const tx0 = ux === 0 ? -Infinity : Math.min((tx - shot.from.x) / ux, (tx + 1 - shot.from.x) / ux);
+    const ty0 = uy === 0 ? -Infinity : Math.min((ty - shot.from.y) / uy, (ty + 1 - shot.from.y) / uy);
+    length = Math.max(0, Math.max(tx0, ty0));
+    wall = true;
+    return true;
+  });
+  const path = { ux, uy, length, wall };
+  missPaths.set(shot, path);
+  return path;
+}
+
+/** A streak from its tail to its head, brightest at the head. */
+function drawStreak(
+  ctx: CanvasRenderingContext2D, hx: number, hy: number, ux: number, uy: number, len: number,
+  color: string, width: number, alpha: number,
+): void {
+  const tx = hx - ux * len;
+  const ty = hy - uy * len;
+  const g = ctx.createLinearGradient(tx, ty, hx, hy);
+  g.addColorStop(0, "rgba(255,255,255,0)");
+  g.addColorStop(0.6, color);
+  g.addColorStop(1, "#fff");
+  ctx.globalAlpha = alpha;
+  ctx.strokeStyle = g;
+  ctx.lineWidth = width;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.moveTo(tx, ty);
+  ctx.lineTo(hx, hy);
+  ctx.stroke();
+}
+
+/** A burst where a shot lands: a quick flash, a ring, and sparks thrown back along the shot. */
+function drawImpact(
+  ctx: CanvasRenderingContext2D, x: number, y: number, ux: number, uy: number, size: number,
+  color: string, p: number, seed: number,
+): void {
+  const fade = 1 - p;
+  ctx.lineCap = "round";
+  // Flash.
+  ctx.globalAlpha = fade * fade;
+  ctx.fillStyle = "#fff";
+  ctx.beginPath();
+  ctx.arc(x, y, size * (0.35 + 0.25 * p), 0, Math.PI * 2);
+  ctx.fill();
+  // Ring.
+  ctx.globalAlpha = fade * 0.8;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = Math.max(1, size * 0.15);
+  ctx.beginPath();
+  ctx.arc(x, y, size * (0.3 + 0.9 * p), 0, Math.PI * 2);
+  ctx.stroke();
+  // Sparks, spread around the way the shot came from.
+  const back = Math.atan2(-uy, -ux);
+  ctx.lineWidth = Math.max(1, size * 0.1);
+  for (let k = 0; k < 4; k++) {
+    const a = back + (((seed * 7 + k * 13) % 11) / 10 - 0.5) * 2.2;
+    const r0 = size * (0.3 + p * 0.9);
+    const r1 = r0 + size * 0.45 * fade;
+    ctx.globalAlpha = fade;
+    ctx.strokeStyle = k % 2 ? color : "#ffe9a8";
+    ctx.beginPath();
+    ctx.moveTo(x + Math.cos(a) * r0, y + Math.sin(a) * r0);
+    ctx.lineTo(x + Math.cos(a) * r1, y + Math.sin(a) * r1);
+    ctx.stroke();
+  }
+}
+
 // ── Drawing ──────────────────────────────────────────────────────────────────
 
 /** Draw one interpolated frame of the arena. */
@@ -334,29 +451,53 @@ export function drawArena(ctx: CanvasRenderingContext2D, opts: DrawOptions): Dra
     ctx.setLineDash([]);
   }
 
-  // Shots, fading over the last few frames.
+  // Shots: a streak flies along the firing line, then bursts where it lands.
+  const streak = Math.max(STREAK_TILES * s, STREAK_MIN_PX * dpr);
+  const impactSize = Math.max(BOT_RADIUS * 1.6 * s, 5 * dpr);
   opts.recentShots.forEach((shots, i) => {
-    const age = opts.recentShots.length - 1 - i;
-    const alpha = 1 - age / opts.recentShots.length;
+    // Ticks since these shots fired, including the part of a tick between frames.
+    const age = opts.recentShots.length - 1 - i + t;
+    const travelled = age * BULLET_SPEED;
     for (const shot of shots) {
       if (fog && !visible.has(shot.shooter) && !visible.has(shot.target)) continue;
       const color = bots[shot.shooter]?.color ?? "#fff";
-      ctx.globalAlpha = alpha * (shot.hit ? 0.95 : 0.5);
-      ctx.strokeStyle = color;
-      ctx.lineWidth = (shot.hit ? 2 : 1) * dpr;
-      ctx.setLineDash(shot.hit ? [] : [4 * dpr, 4 * dpr]);
-      ctx.beginPath();
-      ctx.moveTo(X(shot.from.x), Y(shot.from.y));
-      // Misses are drawn slightly wide of the target.
-      const off = shot.hit ? 0 : BOT_RADIUS * 1.6 * ((shot.shooter + shot.target) % 2 ? 1 : -1);
-      const dx = shot.to.x - shot.from.x;
-      const dy = shot.to.y - shot.from.y;
-      const len = Math.hypot(dx, dy) || 1;
-      ctx.lineTo(X(shot.to.x + (-dy / len) * off), Y(shot.to.y + (dx / len) * off));
-      ctx.stroke();
+      let ux: number;
+      let uy: number;
+      let length: number;
+      let lands: boolean;
+      if (shot.hit) {
+        // Home on the target's current position, stopping at its edge.
+        const target = current[shot.target];
+        const aimX = target?.x ?? shot.to.x;
+        const aimY = target?.y ?? shot.to.y;
+        const d = Math.hypot(aimX - shot.from.x, aimY - shot.from.y) || 1;
+        ux = (aimX - shot.from.x) / d;
+        uy = (aimY - shot.from.y) / d;
+        length = Math.max(0, d - BOT_RADIUS);
+        lands = true;
+      } else {
+        ({ ux, uy, length, wall: lands } = missPath(map, shot));
+      }
+      const flying = Math.min(travelled, length);
+      if (travelled < length) {
+        const hx = X(shot.from.x + ux * flying);
+        const hy = Y(shot.from.y + uy * flying);
+        // Never longer than the path flown so far, so it leaves the muzzle cleanly.
+        const len = Math.min(streak, flying * s);
+        const fadeOut = shot.hit || lands ? 1 : Math.min(1, (length - travelled) / (MISS_CARRY * 0.5));
+        drawStreak(ctx, hx, hy, ux, uy, len, color, (shot.hit ? 2 : 1.5) * dpr, (shot.hit ? 1 : 0.7) * fadeOut);
+      } else if (lands) {
+        const p = (travelled - length) / BULLET_SPEED / IMPACT_TICKS;
+        if (p < 1) {
+          const ix = X(shot.from.x + ux * length);
+          const iy = Y(shot.from.y + uy * length);
+          drawImpact(ctx, ix, iy, ux, uy, shot.hit ? impactSize : impactSize * 0.7,
+            shot.hit ? color : "#b9b2a0", p, shot.shooter * 31 + shot.target);
+        }
+      }
     }
   });
-  ctx.setLineDash([]);
+  ctx.lineCap = "butt";
   ctx.globalAlpha = 1;
 
   // Bots, kept readable when zoomed out.

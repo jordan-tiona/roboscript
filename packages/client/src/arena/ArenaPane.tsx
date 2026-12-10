@@ -4,7 +4,7 @@ import { Inspector } from "./Inspector";
 import type { BotCandidate, Workspace } from "../workspace/store";
 import { Console } from "./Console";
 import { MatchController, type Speed } from "./match";
-import { DEFAULT_VIEW_RADIUS, drawArena, MIN_VIEW_RADIUS, type Camera, type DrawnView } from "./renderer";
+import { DEFAULT_VIEW_RADIUS, drawArena, MIN_VIEW_RADIUS, SHOT_TRAIL_FRAMES, type Camera, type DrawnView } from "./renderer";
 import { loadSettings, saveSettings, type ArenaSettings } from "./settings";
 import { SettingsDialog } from "./SettingsDialog";
 
@@ -14,7 +14,6 @@ interface Props {
 }
 
 const SPEEDS: Speed[] = [0.25, 0.5, 1, 2, 4, 8, "max"];
-const SHOT_TRAIL_FRAMES = 3;
 /** Pointer travel, in CSS pixels, before a press becomes a drag rather than a click. */
 const DRAG_THRESHOLD = 4;
 
