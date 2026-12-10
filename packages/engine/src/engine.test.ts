@@ -307,21 +307,23 @@ describe("zone", () => {
     expect(plan.announcements).toEqual([0, 3 * T]);
   });
 
-  it("nests every circle inside the last, inside the map, centered on floor", () => {
+  it("nests every circle inside the last, centered on floor, sometimes hanging off the map", () => {
+    let overhangs = 0;
     for (let seed = 0; seed < 50; seed++) {
       const plan = new ZonePlan(big, seed, stages);
       const a = plan.at(0).next;
       const b = plan.at(3 * T).next;
       expect(Math.hypot(a.center.x - b.center.x, a.center.y - b.center.y)).toBeLessThanOrEqual(a.radius - b.radius + 1e-9);
-      expect(a.center.x - a.radius).toBeGreaterThanOrEqual(0);
-      expect(a.center.y + a.radius).toBeLessThanOrEqual(60);
-      expect(big.isWalkable(Math.floor(b.center.x), Math.floor(b.center.y))).toBe(true);
+      for (const c of [a, b]) expect(big.isWalkable(Math.floor(c.center.x), Math.floor(c.center.y))).toBe(true);
+      const { x, y } = a.center;
+      if (x - a.radius < 0 || y - a.radius < 0 || x + a.radius > 60 || y + a.radius > 60) overhangs++;
       // The shrinking circle always contains the one it's shrinking onto.
       for (let t = 2 * T; t <= 3 * T; t += 3) {
         const z = plan.at(t);
         expect(Math.hypot(z.center.x - a.center.x, z.center.y - a.center.y) + a.radius).toBeLessThanOrEqual(z.radius + 1e-9);
       }
     }
+    expect(overhangs).toBeGreaterThan(10);
   });
 
   it("damages bots outside the circle, through the shield, and eliminates them with no killer", () => {
@@ -338,8 +340,8 @@ describe("zone", () => {
       }
     }
     expect(announced).toHaveLength(2);
-    // Neither bot can stand on the closed circle's single point, so both die, on the same tick.
-    expect(sim.result().placements.map((p) => [p.place, p.kills])).toEqual([[1, 0], [1, 0]]);
+    // Neither bot moves, so the zone ends the match, and it credits nobody with a kill.
+    expect(sim.result().placements.map((p) => p.kills)).toEqual([0, 0]);
     expect(sim.tick).toBeLessThanOrEqual(5 * T + Math.ceil((MAX_HEALTH / 30) * T) + 1);
   });
 

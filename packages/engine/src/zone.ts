@@ -40,9 +40,10 @@ interface PlannedStage {
 
 /**
  * The whole zone for a match, fixed at the start from the match seed. Each circle lies
- * inside the one before it, inside the map, and is centered on a walkable tile, so the
- * last circle (radius 0) is a spot a bot can stand on. Bots only learn each circle when
- * its stage begins.
+ * inside the one before it and is centered on a walkable tile, so the last circle
+ * (radius 0) is a spot a bot can stand on. Circles may hang off the map's edge, which is
+ * what lets the zone land far from some spawns. Bots only learn each circle when its
+ * stage begins.
  */
 export class ZonePlan {
   private readonly stages: PlannedStage[] = [];
@@ -105,20 +106,18 @@ export function insideCircle(circle: Circle, point: Vec2): boolean {
 }
 
 /**
- * A center for a circle of `radius` that keeps it inside `outer` and inside the map,
- * on a walkable tile. Falls back to the walkable tile nearest the outer center.
+ * A center for a circle of `radius` that keeps it inside `outer`, uniformly at random
+ * over the walkable tiles that allow it. Falls back to the walkable tile nearest the
+ * outer center.
  */
 function pickCenter(map: GameMap, rng: Rng, outer: Circle, radius: number): Vec2 {
   const slack = Math.max(0, outer.radius - radius);
-  const lo = (size: number) => Math.min(radius, size / 2);
-  const hi = (size: number) => size - lo(size);
   for (let attempt = 0; attempt < 500; attempt++) {
     const angle = rng.next() * 2 * Math.PI;
     const r = slack * Math.sqrt(rng.next());
     const tx = Math.floor(outer.center.x + Math.cos(angle) * r);
     const ty = Math.floor(outer.center.y + Math.sin(angle) * r);
     const c = { x: tx + 0.5, y: ty + 0.5 };
-    if (c.x < lo(map.width) || c.x > hi(map.width) || c.y < lo(map.height) || c.y > hi(map.height)) continue;
     if (distance(c, outer.center) <= slack && map.isWalkable(tx, ty)) return c;
   }
   return nearestWalkable(map, outer.center);

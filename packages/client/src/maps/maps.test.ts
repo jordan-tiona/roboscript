@@ -24,15 +24,10 @@ describe.each(MAPS.map((m) => [m.name, m] as const))("map %s", (_name, data) => 
     expect(reached).toBe(floor);
   });
 
-  it("is symmetric, so every spawn sees equivalent terrain", () => {
-    const N = map.width;
-    for (let y = 0; y < N; y++) {
-      for (let x = 0; x < N; x++) {
-        const t = map.tile(x, y);
-        if (t !== map.tile(N - 1 - x, y) || t !== map.tile(x, N - 1 - y) || t !== map.tile(y, x)) {
-          throw new Error(`asymmetric at (${x}, ${y})`);
-        }
-      }
+  it("spreads its spawns around the map", () => {
+    for (const a of map.spawns) {
+      const nearest = Math.min(...map.spawns.filter((b) => b !== a).map((b) => Math.hypot(a.x - b.x, a.y - b.y)));
+      expect(nearest).toBeGreaterThan(50);
     }
   });
 });

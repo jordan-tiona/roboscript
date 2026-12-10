@@ -65,14 +65,16 @@ export const HIT_CURVE_A = 1;
  * The zone's stages. Each stage announces its circle, waits `wait` seconds, then shrinks
  * the safe circle onto it over `shrink` seconds. `radius` is a fraction of half the map's
  * longer side. Bots outside the safe circle lose `damagePerSecond` health (the shield
- * doesn't absorb it). After the last stage the circle is closed.
+ * doesn't absorb it). After the last stage the circle is closed. Long waits and quick
+ * shrinks: the edge moves at roughly a bot's top speed, so a bot that leaves when the
+ * circle is announced makes it and one that waits for the edge doesn't.
  */
 export const ZONE_STAGES: readonly ZoneStage[] = [
-  { wait: 45, shrink: 45, radius: 0.8, damagePerSecond: 2 },
-  { wait: 30, shrink: 30, radius: 0.47, damagePerSecond: 3 },
-  { wait: 20, shrink: 25, radius: 0.23, damagePerSecond: 5 },
-  { wait: 15, shrink: 20, radius: 0.09, damagePerSecond: 8 },
-  { wait: 10, shrink: 20, radius: 0, damagePerSecond: 12 },
+  { wait: 70, shrink: 20, radius: 0.8, damagePerSecond: 2 },
+  { wait: 50, shrink: 15, radius: 0.47, damagePerSecond: 3 },
+  { wait: 35, shrink: 10, radius: 0.23, damagePerSecond: 5 },
+  { wait: 25, shrink: 8, radius: 0.09, damagePerSecond: 8 },
+  { wait: 20, shrink: 7, radius: 0, damagePerSecond: 12 },
 ];
 
 export interface ZoneStage {

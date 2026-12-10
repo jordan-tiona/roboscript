@@ -48,7 +48,7 @@ v1 (`C:\Users\Jordan\roboscript`, now `roboscript-v1`) followed Robocode too clo
 - **Scale (prototype, 2026-12-08):** Roboscript aims at the strategic end of the arena-to-battle-royale spectrum, but compressed into 3–5 minutes. Scale is set by ratios measured in bot widths (0.8 tiles): fights at about 40 widths (accurate range 30 tiles), vision about 3× that (96 tiles), and a map about 4× the vision (384×384), so most of the map is unknown at any moment.
 - **Pacing** is measured with `pnpm sim` (`scripts/sim.mjs`), which plays seeded headless matches (`--no-zone` turns the zone off for comparison).
   - Before the zone and with 6 damage per hit, ten example bots lasted a median of about 4 minutes, and about a third of matches reached the 5-minute limit with survivors that never met.
-  - **With the zone (§4.8) and 12 damage (2026-12-09):** a median of about 2 minutes on the open maps and about 3 on the denser ones, with half the lobby gone by about 1 minute. The example bots rarely die to the zone itself; it mostly herds them together and guarantees an end.
+  - **With the zone (§4.8) and 12 damage (2026-12-09):** a median of about 2.5 minutes, with half the lobby gone by about 1 minute. The example bots move early and rarely die to the zone itself; it mostly herds them together and guarantees an end.
 - The simulation runs as fast as the bots allow. Playback speed is separate from simulation speed: the local arena buffers ticks ahead of the viewer.
 - **Order of each tick:**
   1. Build each living bot's observation (what it can see this tick).
@@ -70,9 +70,11 @@ v1 (`C:\Users\Jordan\roboscript`, now `roboscript-v1`) followed Robocode too clo
 - Every bot knows the full terrain from tick 0.
 - M1 maps are **generated** (`engine/src/mapgen.ts`) from a name, a seed and a few density knobs.
   - **Features:** walled buildings with doorways, free-standing walls, solid blocks, organic rock formations with rubble cover, cover clusters, and optionally a city grid of blocks and streets.
-  - **Fairness:** one quadrant is drawn, made symmetric along its diagonal and mirrored four ways, so all 12 spawns (on a ring around the center, about 85 tiles apart) see equivalent terrain. Unreachable floor is filled in, and layouts are retried until no spawn can see another. On open maps, short walls beside each spawn block the line to its neighbours.
+  - **Layout:** a smooth random density field splits the map into **patches** (where buildings, walls, rocks and blocks go) and **open ground** (`openGround`, 30% by default, with a quarter of the usual cover). On a city grid, blocks on open ground become parks. This gives each map towns and fields rather than even noise.
+  - **No symmetry (2026-12-09):** maps are drawn whole, so some spawns start better placed than others, for example in a town rather than a field. Spawns are shuffled every match, which evens that out over many matches, and with ten bots and a random zone a single match was never fair anyway. Earlier versions mirrored one quadrant eight ways.
+  - **Spawns:** 12 on a ring around the center (about 85 tiles apart), at a random rotation and slightly jittered. Unreachable floor is filled in, and layouts are retried until no spawn can see another. On open maps, short walls beside each spawn block the line to its neighbours.
   - **Size:** **384×384**. Small text maps (`parseMap`) still work for tests and duels.
-  - **The five maps:** **Outskirts** (a bit of everything), **Old Town** (dense buildings), **Badlands** (open ground and rock formations, long sightlines), **Downtown** (a city grid of streets and buildings), and **Trenches** (long walls forming lanes, with heavy cover). Hand-made maps are planned for later.
+  - **The five maps:** **Outskirts** (a bit of everything, with open fields), **Old Town** (dense buildings, little open ground), **Badlands** (open ground and rock formations, long sightlines), **Downtown** (a city grid of streets, buildings and parks), and **Trenches** (long walls forming lanes, with heavy cover). Hand-made maps are planned for later.
   - Spawns are close enough (about 85 tiles, inside the 96-tile vision range) that on the open maps neighbours often see each other within a few seconds of moving off their spawns.
 
 ### 4.3 Bots and movement
@@ -183,14 +185,15 @@ The M1 weapon is deliberately the simplest possible. Later weapon categories are
 
   | Stage | Announced | Wait | Shrink | Radius (384 map) | Damage outside |
   |---|---|---|---|---|---|
-  | 1 | 0:00 | 45 s | 45 s | 154 | 2/s |
-  | 2 | 1:30 | 30 s | 30 s | 90 | 3/s |
-  | 3 | 2:30 | 20 s | 25 s | 44 | 5/s |
-  | 4 | 3:15 | 15 s | 20 s | 17 | 8/s |
-  | 5 | 3:50 | 10 s | 20 s | 0 | 12/s |
+  | 1 | 0:00 | 70 s | 20 s | 154 | 2/s |
+  | 2 | 1:30 | 50 s | 15 s | 90 | 3/s |
+  | 3 | 2:35 | 35 s | 10 s | 44 | 5/s |
+  | 4 | 3:20 | 25 s | 8 s | 17 | 8/s |
+  | 5 | 3:53 | 20 s | 7 s | 0 | 12/s |
 
   At 4:20 the circle is closed (radius 0), so nobody is safe and the match ends within about 8 s.
-- **Where the circles go:** the first starts covering the whole map. Each circle lies inside the last and inside the map, and is centered on a walkable tile, so the last one is a spot a bot can stand on. Centers come from the match seed on a separate random stream, so the zone doesn't change combat rolls.
+- **Long waits, quick shrinks (2026-12-09):** the edge moves at about 2.5–6 tiles/s, around a bot's top speed of 5. A bot that leaves when the circle is announced makes it easily, and one that waits for the edge to reach it doesn't, so deciding when to move matters. The first version shrank slowly (under 3 tiles/s) over half of each stage, and anyone could simply walk ahead of it.
+- **Where the circles go:** the first starts covering the whole map. Each circle lies inside the last and is centered on a walkable tile, uniformly at random, so the last one is a spot a bot can stand on. Circles may **hang off the map's edge**, so the zone can land far from some spawns: a bot in the wrong corner has a long way to go, and has to read the zone and plan a route rather than walk to the middle. Centers come from the match seed on a separate random stream, so the zone doesn't change combat rolls.
 - **What bots know:** only the current stage. `this.zone` gives the safe circle (`center`, `radius`), the `next` circle, the `phase` (`waiting`, `shrinking`, `closed`), `ticksLeft` until the phase changes, `damagePerSecond`, and `stage`. `onZoneAnnounced(zone)` fires when each stage begins, including tick 0. `inZone(pointOrEnemy?, circle?)` checks a point against the safe circle, or against `zone.next`.
 - **Zone deaths** have no killer.
 - **In the arena:** the area outside the safe circle is tinted, the next circle is dashed, the toolbar shows the stage and countdown, and the inspector warns when the followed bot is outside.
