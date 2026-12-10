@@ -108,6 +108,7 @@ button.primary:hover:not(:disabled) { background: #236080; }
 .bar-shield { background: var(--accent); }
 .bar-gun { background: #8d6e63; }
 .bar-gun-ready { background: #ffca28; }
+.inspector-warning { color: #f06292; }
 .inspector-heading { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin: 8px 0 2px; }
 .inspector-request { width: 100%; font-size: 12px; border-collapse: collapse; }
 .inspector-request td { padding: 1px 0; }

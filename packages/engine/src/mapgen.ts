@@ -15,8 +15,27 @@ export interface MapGenOptions {
   readonly buildingSize?: readonly [number, number];
   /** Free-standing wall segments, some with gaps or an L. */
   readonly walls?: number;
-  /** Solid wall blocks (rocks, containers). */
+  /** Wall segment lengths, inclusive range. */
+  readonly wallLength?: readonly [number, number];
+  /** Solid rectangular wall blocks (containers, pillars). */
   readonly blocks?: number;
+  /** Block side lengths, inclusive range. */
+  readonly blockSize?: readonly [number, number];
+  /** Organic rock formations: overlapping discs of wall, with rubble (cover) around them. */
+  readonly rocks?: number;
+  /** Radius of each disc in a rock formation, inclusive range. */
+  readonly rockSize?: readonly [number, number];
+  /**
+   * Lay the map out as a city grid: square blocks separated by streets, each block a
+   * building, a pair of buildings, a plaza with cover, or a yard with rocks. Placed before
+   * everything else, so other features land in the streets.
+   */
+  readonly streets?: { readonly block: number; readonly street: number };
+  /**
+   * Short walls on both sides of every spawn, across the line to its neighbours on the
+   * ring, so open maps still start every bot out of sight.
+   */
+  readonly spawnWalls?: boolean;
   /** Small clusters of cover. */
   readonly cover?: number;
   /** Distance of the spawn ring from the center, as a fraction of half the map size. */
@@ -28,7 +47,13 @@ const DEFAULTS = {
   buildings: 18,
   buildingSize: [8, 20] as readonly [number, number],
   walls: 40,
+  wallLength: [8, 28] as readonly [number, number],
   blocks: 30,
+  blockSize: [2, 6] as readonly [number, number],
+  rocks: 0,
+  rockSize: [3, 7] as readonly [number, number],
+  streets: null as { readonly block: number; readonly street: number } | null,
+  spawnWalls: false,
   cover: 260,
   spawnRing: 0.85,
 };
@@ -94,7 +119,11 @@ export function floodFill(map: GameMap, from: Vec2): Uint8Array {
   return seen;
 }
 
-type Opts = typeof DEFAULTS & { readonly name: string; readonly seed: number };
+type Opts = Omit<typeof DEFAULTS, "streets"> & {
+  readonly name: string;
+  readonly seed: number;
+  readonly streets: { readonly block: number; readonly street: number } | null;
+};
 
 function attemptMap(o: Opts, rng: Rng): MapData {
   const N = o.size;
@@ -140,39 +169,50 @@ function attemptMap(o: Opts, rng: Rng): MapData {
     for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) set(x, y, t);
   };
 
-  // Buildings: walled rooms with doorways, sometimes a partition, and cover inside.
-  for (let n = 0, tries = 0; n < o.buildings && tries < o.buildings * 40; tries++) {
-    const w = range(o.buildingSize[0], o.buildingSize[1]);
-    const h = range(o.buildingSize[0], o.buildingSize[1]);
-    const x0 = range(3, H - 2 - w);
-    const y0 = range(3, H - 2 - h);
-    const x1 = x0 + w - 1;
-    const y1 = y0 + h - 1;
-    if (!free(x0, y0, x1, y1, 4)) continue;
-    n++;
+  /**
+   * A walled room with doorways on at least two sides, sometimes a partition, and cover inside.
+   * A square room on the diagonal is `mirrored`: the symmetry step would wall over doorways
+   * that don't have a twin on the transposed side, so they're made in pairs, with no partition.
+   */
+  const building = (x0: number, y0: number, x1: number, y1: number, mirrored = false) => {
+    const w = x1 - x0 + 1;
+    const h = y1 - y0 + 1;
     claim(x0, y0, x1, y1);
     rect(x0, y0, x1, y0, Tile.Wall);
     rect(x0, y1, x1, y1, Tile.Wall);
     rect(x0, y0, x0, y1, Tile.Wall);
     rect(x1, y0, x1, y1, Tile.Wall);
-    const sides = [0, 1, 2, 3].filter(() => rng.next() < 0.6);
-    while (sides.length < 2) {
-      const s = rng.int(4);
-      if (!sides.includes(s)) sides.push(s);
-    }
-    for (const side of sides) {
-      const dw = range(2, 3);
-      const horizontal = side < 2;
-      const len = horizontal ? w : h;
-      const p = range(2, len - 3 - dw);
+    const door = (side: number, p: number, dw: number) => {
       for (let k = 0; k < dw; k++) {
         if (side === 0) set(x0 + p + k, y0, Tile.Floor);
         if (side === 1) set(x0 + p + k, y1, Tile.Floor);
         if (side === 2) set(x0, y0 + p + k, Tile.Floor);
         if (side === 3) set(x1, y0 + p + k, Tile.Floor);
       }
+    };
+    if (mirrored) {
+      // Top pairs with left, bottom with right.
+      const pairs = [[0, 2], [1, 3]].filter(() => rng.next() < 0.6);
+      if (pairs.length === 0) pairs.push(rng.next() < 0.5 ? [0, 2] : [1, 3]);
+      for (const [a, b] of pairs) {
+        const dw = range(2, 3);
+        const p = range(2, w - 3 - dw);
+        door(a!, p, dw);
+        door(b!, p, dw);
+      }
+    } else {
+      const sides = [0, 1, 2, 3].filter(() => rng.next() < 0.6);
+      while (sides.length < 2) {
+        const s = rng.int(4);
+        if (!sides.includes(s)) sides.push(s);
+      }
+      for (const side of sides) {
+        const dw = range(2, 3);
+        const len = side < 2 ? w : h;
+        door(side, range(2, len - 3 - dw), dw);
+      }
     }
-    if (w >= 12 && h >= 12 && rng.next() < 0.5) {
+    if (!mirrored && w >= 12 && h >= 12 && rng.next() < 0.5) {
       // Partition across the longer side, with a gap.
       if (w >= h) {
         const px = range(x0 + 4, x1 - 4);
@@ -191,16 +231,119 @@ function attemptMap(o: Opts, rng: Rng): MapData {
       const cy = range(y0 + 2, y1 - 3);
       if (q[at(cx, cy)] === Tile.Floor && q[at(cx + 1, cy)] === Tile.Floor) rect(cx, cy, cx + 1, cy, Tile.Cover);
     }
+  };
+
+  /** Overlapping discs of wall around a short random walk, with rubble around the edge. */
+  const rock = (x: number, y: number, maxTiles: number): boolean => {
+    const discs: [number, number, number][] = [];
+    let cx = x;
+    let cy = y;
+    for (let k = range(2, 5); k > 0; k--) {
+      const r = range(o.rockSize[0], o.rockSize[1]);
+      discs.push([cx, cy, r]);
+      const a = rng.next() * 2 * Math.PI;
+      cx = Math.round(cx + Math.cos(a) * r * 0.9);
+      cy = Math.round(cy + Math.sin(a) * r * 0.9);
+    }
+    const x0 = Math.min(...discs.map(([dx, , r]) => dx - r));
+    const y0 = Math.min(...discs.map(([, dy, r]) => dy - r));
+    const x1 = Math.max(...discs.map(([dx, , r]) => dx + r));
+    const y1 = Math.max(...discs.map(([, dy, r]) => dy + r));
+    if (x0 < 2 || y0 < 2 || x1 > H - 2 || y1 > H - 2 || x1 - x0 + 1 > maxTiles || y1 - y0 + 1 > maxTiles) return false;
+    if (!free(x0, y0, x1, y1, 3)) return false;
+    claim(x0, y0, x1, y1);
+    const solid = (px: number, py: number) => discs.some(([dx, dy, r]) => (px - dx) ** 2 + (py - dy) ** 2 <= r * r - 0.5);
+    for (let py = y0; py <= y1; py++) for (let px = x0; px <= x1; px++) if (solid(px, py)) set(px, py, Tile.Wall);
+    for (let py = y0 - 1; py <= y1 + 1; py++) {
+      for (let px = x0 - 1; px <= x1 + 1; px++) {
+        if (!inside(px, py) || q[at(px, py)] !== Tile.Floor || rng.next() > 0.12) continue;
+        if (solid(px - 1, py) || solid(px + 1, py) || solid(px, py - 1) || solid(px, py + 1)) set(px, py, Tile.Cover);
+      }
+    }
+    return true;
+  };
+
+  // Spawn walls: across the line to each neighbour on the ring (tangent to it), 1 tile thick
+  // with no diagonal gaps. The diagonal symmetry copies them to the transposed spawns.
+  if (o.spawnWalls) {
+    for (const [sx, sy] of local) {
+      const a = Math.atan2(H - sy, H - sx);
+      const tx = Math.sin(a);
+      const ty = -Math.cos(a);
+      for (const side of [-1, 1]) {
+        const mx = sx + 0.5 + side * tx * (SPAWN_CLEAR + 2);
+        const my = sy + 0.5 + side * ty * (SPAWN_CLEAR + 2);
+        let px = -1;
+        let py = -1;
+        for (let d = -7; d <= 7; d += 0.25) {
+          const nx = Math.floor(mx - Math.cos(a) * d);
+          const ny = Math.floor(my - Math.sin(a) * d);
+          if (px >= 0 && nx !== px && ny !== py) set(nx, py, Tile.Wall); // close the diagonal step
+          set(nx, ny, Tile.Wall);
+          claim(nx, ny, nx, ny);
+          px = nx;
+          py = ny;
+        }
+      }
+    }
+  }
+
+  // City grid: blocks measured out from the center street, so the map's middle is a crossroads.
+  if (o.streets) {
+    const { block, street } = o.streets;
+    const starts: number[] = [];
+    for (let end = H - 1 - Math.floor(street / 2); end - block + 1 >= 3; end -= block + street) starts.push(end - block + 1);
+    for (let i = 0; i < starts.length; i++) {
+      for (let j = i; j < starts.length; j++) {
+        // Blocks below the diagonal are copied from above it by the symmetry step.
+        const bx = starts[j]!;
+        const by = starts[i]!;
+        const ex = bx + block - 1;
+        const ey = by + block - 1;
+        const roll = rng.next();
+        if (roll < 0.15) {
+          // Plaza: a few cover clusters, filled in later by the cover pass.
+          continue;
+        } else if (roll < 0.25) {
+          for (let k = range(1, 3); k > 0; k--) rock(range(bx + 4, ex - 4), range(by + 4, ey - 4), block - 2);
+        } else if (roll < 0.45 && block >= 16 && i !== j) {
+          // Two buildings with an alley between them.
+          const cut = range(bx + 6, ex - 7);
+          if (free(bx + 1, by + 1, cut - 1, ey - 1, 0)) building(bx + 1, by + 1, cut - 1, ey - 1);
+          if (free(cut + 2, by + 1, ex - 1, ey - 1, 0)) building(cut + 2, by + 1, ex - 1, ey - 1);
+        } else if (free(bx + 1, by + 1, ex - 1, ey - 1, 0)) {
+          building(bx + 1, by + 1, ex - 1, ey - 1, i === j);
+        }
+      }
+    }
+  }
+
+  // Buildings.
+  for (let n = 0, tries = 0; n < o.buildings && tries < o.buildings * 40; tries++) {
+    const w = range(o.buildingSize[0], o.buildingSize[1]);
+    const h = range(o.buildingSize[0], o.buildingSize[1]);
+    const x0 = range(3, H - 2 - w);
+    const y0 = range(3, H - 2 - h);
+    if (!free(x0, y0, x0 + w - 1, y0 + h - 1, 4)) continue;
+    n++;
+    building(x0, y0, x0 + w - 1, y0 + h - 1);
+  }
+
+  // Rock formations.
+  for (let n = 0, tries = 0; n < o.rocks && tries < o.rocks * 40; tries++) {
+    if (rock(range(4, H - 5), range(4, H - 5), Infinity)) n++;
   }
 
   // Free-standing walls: straight, with a gap, or L-shaped.
   for (let n = 0, tries = 0; n < o.walls && tries < o.walls * 40; tries++) {
-    const len = range(8, 28);
+    const len = range(o.wallLength[0], o.wallLength[1]);
     const horizontal = rng.next() < 0.5;
     const x0 = range(2, H - 1 - (horizontal ? len : 1));
     const y0 = range(2, H - 1 - (horizontal ? 1 : len));
     const x1 = horizontal ? x0 + len - 1 : x0;
     const y1 = horizontal ? y0 : y0 + len - 1;
+    // A long wall across the diagonal meets its own mirror image and boxes in pockets.
+    if (len > 28 && x0 - 3 <= y1 && y0 - 3 <= x1) continue;
     if (!free(x0, y0, x1, y1, 3)) continue;
     n++;
     claim(x0, y0, x1, y1);
@@ -225,8 +368,8 @@ function attemptMap(o: Opts, rng: Rng): MapData {
 
   // Solid blocks.
   for (let n = 0, tries = 0; n < o.blocks && tries < o.blocks * 40; tries++) {
-    const w = range(2, 6);
-    const h = range(2, 6);
+    const w = range(o.blockSize[0], o.blockSize[1]);
+    const h = range(o.blockSize[0], o.blockSize[1]);
     const x0 = range(2, H - 1 - w);
     const y0 = range(2, H - 1 - h);
     if (!free(x0, y0, x0 + w - 1, y0 + h - 1, 3)) continue;

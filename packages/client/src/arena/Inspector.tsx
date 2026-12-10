@@ -1,4 +1,4 @@
-import { MAX_HEALTH, MAX_SHIELD, RIFLE, TICKS_PER_SECOND, type BotFrame } from "@roboscript/engine";
+import { insideCircle, MAX_HEALTH, MAX_SHIELD, RIFLE, TICKS_PER_SECOND, type BotFrame, type ZoneState } from "@roboscript/engine";
 import type { BotInfo } from "./match";
 
 interface Props {
@@ -7,13 +7,14 @@ interface Props {
   /** How many enemies the bot sees this tick. */
   sees: number;
   bots: readonly BotInfo[];
+  zone: ZoneState;
 }
 
 const deg = (rad: number) => `${((rad * 180) / Math.PI).toFixed(0)}°`;
 const tiles = (n: number) => (n === Infinity ? "∞" : n === -Infinity ? "-∞" : n.toFixed(1));
 
 /** Live state of one bot: health, shield, gun, motion, and its standing orders. */
-export function Inspector({ info, bot, sees, bots }: Props) {
+export function Inspector({ info, bot, sees, bots, zone }: Props) {
   const { request: r } = bot;
   const reload = bot.gunCooldown / RIFLE.cooldown;
   const fireTarget = r.fire === null ? "—" : (bots[r.fire]?.name ?? `#${r.fire}`);
@@ -29,6 +30,10 @@ export function Inspector({ info, bot, sees, bots }: Props) {
       <div className="inspector-row">
         Gun {bot.gunCooldown === 0 ? "ready" : `reloading, ${(bot.gunCooldown / TICKS_PER_SECOND).toFixed(1)} s`}
       </div>
+
+      {bot.alive && !insideCircle(zone, bot) && (
+        <div className="inspector-row inspector-warning">Outside the zone: −{zone.damagePerSecond} health/s</div>
+      )}
 
       <div className="inspector-row muted">
         ({bot.x.toFixed(1)}, {bot.y.toFixed(1)}) · {deg(bot.heading)} · {bot.speed.toFixed(1)} tiles/s · sees {sees}

@@ -1,8 +1,8 @@
 import {
   angleDiff, angleTo, accuracyAt as rifleAccuracyAt, armorMultiplier, DECELERATION, distance, GameMap, hitChance as rifleHitChance,
   inArc as rifleInArc, MAX_HEALTH, MAX_SHIELD, maxSpeedFor, RIFLE, Rng, SPEED_FORWARD, visibleFraction as engineVisibleFraction,
-  hasLineOfSight, VISION_RANGE,
-  type BotId, type EnemySnapshot, type GameEvent, type GameEventType, type MatchInfo, type Observation, type Request,
+  hasLineOfSight, insideCircle, VISION_RANGE,
+  type BotId, type Circle, type ZoneState, type EnemySnapshot, type GameEvent, type GameEventType, type MatchInfo, type Observation, type Request,
   type Vec2,
 } from "@roboscript/engine";
 import { canWalkStraight, findPath } from "./pathfinding.js";
@@ -19,6 +19,8 @@ export type ShotMissedEvent = EventOf<"shotMissed">;
 export type EnemyShieldBrokenEvent = EventOf<"enemyShieldBroken">;
 export type EnemyDestroyedEvent = EventOf<"enemyDestroyed">;
 export type CollisionEvent = EventOf<"collision">;
+/** The shrinking zone (§4.8): the safe circle, where it's heading, and when. */
+export type Zone = ZoneState;
 
 export interface MatchEnd {
   readonly place: number;
@@ -57,6 +59,7 @@ export const EVENT_HANDLERS = [
   ["enemyShieldBroken", "onEnemyShieldBroken", (e: EnemyShieldBrokenEvent) => e],
   ["enemyDestroyed", "onEnemyDestroyed", (e: EnemyDestroyedEvent) => e],
   ["collision", "onCollision", (e: CollisionEvent) => e],
+  ["zoneAnnounced", "onZoneAnnounced", (e: EventOf<"zoneAnnounced">) => e.zone],
 ] as const;
 
 const PRIORITY = new Map<GameEventType, number>(EVENT_HANDLERS.map(([type], i) => [type, i]));
@@ -158,6 +161,8 @@ export abstract class Robot {
   onEnemyDestroyed(_e: EnemyDestroyedEvent): void {}
   /** You bumped into a wall, cover, or another bot. Remaining movement was cleared. */
   onCollision(_e: CollisionEvent): void {}
+  /** A zone stage began (also on tick 0): `zone.next` is where the safe circle is heading. */
+  onZoneAnnounced(_zone: Zone): void {}
 
   // ── Own state ─────────────────────────────────────────────────────────────
   get id(): BotId { return inner(this).info.botId; }
@@ -185,6 +190,8 @@ export abstract class Robot {
   /** This tick's snapshot of an enemy, if it's visible. */
   enemy(id: BotId): Enemy | undefined { return this.enemies.find((e) => e.id === id); }
   get map(): GameMap { return inner(this).map; }
+  /** The shrinking zone. Outside the safe circle (center, radius) you lose health every tick. */
+  get zone(): Zone { return inner(this).obs.zone; }
   /** This tick's events, for bots that prefer polling to handlers. */
   get events(): readonly GameEvent[] { return inner(this).obs.events; }
   get cpu(): CpuInfo {
@@ -275,6 +282,14 @@ export abstract class Robot {
   /** True if your center has an unobstructed line to `point` within vision range. */
   canSee(point: Vec2): boolean {
     return distance(this.position, point) <= VISION_RANGE && hasLineOfSight(this.map, this.position, point);
+  }
+  /**
+   * True if a point or enemy (yourself by default) is inside a circle: the zone's safe
+   * circle by default, or e.g. `this.zone.next` to check where it will be.
+   */
+  inZone(target: Vec2 | Enemy = this.position, circle: Circle = this.zone): boolean {
+    const p = "position" in target ? target.position : target;
+    return insideCircle(circle, p);
   }
   /** Visible fraction of a bot at `to` from `from`, using the engine's own rules. */
   visibleFraction(from: Vec2, to: Vec2): number { return engineVisibleFraction(this.map, from, to).combat; }

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { TICKS_PER_SECOND, type ZoneState } from "@roboscript/engine";
 import { Inspector } from "./Inspector";
 import type { BotCandidate, Workspace } from "../workspace/store";
 import { Console } from "./Console";
@@ -163,7 +164,7 @@ export function ArenaPane({ workspace, candidates }: Props) {
         <button onClick={() => setEditing(true)}>Settings</button>
         <span className="arena-status">
           {ctl?.status === "building" && "Building bots…"}
-          {ctl?.map && frame && `Tick ${frame.tick} · ${alive} alive${ctl.status === "running" ? ` · simulated ${ctl.frames.length - 1}` : ""}`}
+          {ctl?.map && frame && `Tick ${frame.tick} · ${alive} alive · ${zoneStatus(frame.zone)}${ctl.status === "running" ? ` · simulated ${ctl.frames.length - 1}` : ""}`}
           {ctl?.status === "failed" && "Failed: see console"}
         </span>
       </div>
@@ -177,7 +178,7 @@ export function ArenaPane({ workspace, candidates }: Props) {
           </div>
         )}
         {inspected && inspectedInfo && ctl && (
-          <Inspector info={inspectedInfo} bot={inspected} sees={frame.seen[inspectedId]?.length ?? 0} bots={ctl.bots} />
+          <Inspector info={inspectedInfo} bot={inspected} sees={frame.seen[inspectedId]?.length ?? 0} bots={ctl.bots} zone={frame.zone} />
         )}
         {winner && ctl && (
           <div className="arena-result">
@@ -203,4 +204,12 @@ export function ArenaPane({ workspace, candidates }: Props) {
       )}
     </div>
   );
+}
+
+/** "Zone 2 shrinks in 14 s", "Zone 2 shrinking, 9 s left", "Zone closed". */
+function zoneStatus(zone: ZoneState): string {
+  if (zone.stage === 0) return "No zone";
+  if (zone.phase === "closed") return "Zone closed";
+  const seconds = Math.ceil(zone.ticksLeft / TICKS_PER_SECOND);
+  return zone.phase === "waiting" ? `Zone ${zone.stage} shrinks in ${seconds} s` : `Zone ${zone.stage} shrinking, ${seconds} s left`;
 }

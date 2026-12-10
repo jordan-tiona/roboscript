@@ -1,6 +1,6 @@
 import {
-  Robot, RIFLE,
-  type BotId, type Enemy, type EnemyShieldBrokenEvent, type HitByEvent, type ShotHitEvent, type Vec2,
+  Robot, RIFLE, TICKS_PER_SECOND,
+  type BotId, type Circle, type Enemy, type EnemyShieldBrokenEvent, type HitByEvent, type ShotHitEvent, type Vec2,
 } from "roboscript";
 
 const FULL_HP = 130; // health + shield; assume enemies start full
@@ -18,6 +18,7 @@ const STAND_TICKS = 75; // after deciding to stand and fight, don't run again fo
  *  - Strafes while keeping its front armor toward the target.
  *  - Retreats to the best nearby cover when its shield breaks, and waits there for it to regenerate.
  *    If the cover stops working (the attacker moved, or there's none nearby), it turns and fights.
+ *  - Moves into the zone early, and doesn't chase or hide outside it.
  */
 export default class Sentinel extends Robot {
   private memory = new Map<BotId, Enemy>();
@@ -33,6 +34,7 @@ export default class Sentinel extends Robot {
   private lastHit = -Infinity;
   private lastCoverPick = -Infinity;
   private standUntil = 0; // tick before which we fight instead of running
+  private refuge: Vec2 | null = null; // where we're headed to get inside the zone
 
   // ── Events ────────────────────────────────────────────────────────────────
 
@@ -86,6 +88,7 @@ export default class Sentinel extends Robot {
     for (const e of this.enemies) this.memory.set(e.id, e);
     for (const [id, e] of this.memory) if (this.tick - e.tick > MEMORY_TICKS) this.memory.delete(id);
 
+    if (this.moveIntoZone()) return;
     if (this.retreating && this.holdCover()) return;
 
     const target = this.pickTarget();
@@ -95,9 +98,35 @@ export default class Sentinel extends Robot {
     }
 
     // Nothing visible: hunt the most recently seen enemy, or patrol to random spots.
-    const lastSeen = [...this.memory.values()].sort((a, b) => b.tick - a.tick)[0];
+    const lastSeen = [...this.memory.values()]
+      .filter((e) => this.inZone(e))
+      .sort((a, b) => b.tick - a.tick)[0];
     if (lastSeen) this.goTo(lastSeen.position);
-    else if (!this.navigating) this.goTo(this.randomFloorTile());
+    else if (!this.navigating) this.goTo(this.randomSpot(this.zone.next));
+  }
+
+  /**
+   * Head into the zone once it's about to matter: outside the safe circle, or outside the
+   * next one with less than 20 s to go. Fights on the way only with what's in front.
+   * Returns true while it's in charge.
+   */
+  private moveIntoZone(): boolean {
+    const zone = this.zone;
+    const soon = zone.phase === "shrinking" || zone.ticksLeft < 20 * TICKS_PER_SECOND;
+    if (this.inZone() && !(soon && !this.inZone(this.position, zone.next))) {
+      this.refuge = null;
+      return false;
+    }
+    if (!this.refuge || !this.navigating || !this.inZone(this.refuge, zone.next)) {
+      this.refuge = this.randomSpot(zone.next);
+      this.log(`moving into the zone, to (${this.refuge.x.toFixed(0)}, ${this.refuge.y.toFixed(0)})`);
+      if (this.retreating) this.endRetreat(0);
+    }
+    this.goTo(this.refuge);
+    const enemy = this.pickTarget();
+    if (enemy && this.inArc(enemy) && this.hitChance(enemy) >= 0.3) this.fire(enemy);
+    else this.holdFire();
+    return true;
   }
 
   private pickTarget(): Enemy | undefined {
@@ -192,6 +221,7 @@ export default class Sentinel extends Robot {
       for (let x = cx - 10; x <= cx + 10; x++) {
         if (!this.map.isWalkable(x, y)) continue;
         const spot = { x: x + 0.5, y: y + 0.5 };
+        if (!this.inZone(spot)) continue;
         const exposure = this.visibleFraction(threat, spot);
         if (exposure > GOOD_COVER) continue;
         const score = exposure * 10 + Math.hypot(spot.x - this.x, spot.y - this.y) * 0.3;
@@ -204,11 +234,15 @@ export default class Sentinel extends Robot {
     return best;
   }
 
-  private randomFloorTile(): Vec2 {
-    for (;;) {
-      const x = Math.floor(this.random() * this.map.width);
-      const y = Math.floor(this.random() * this.map.height);
+  /** A random walkable spot inside a circle. */
+  private randomSpot(circle: Circle): Vec2 {
+    for (let i = 0; i < 100; i++) {
+      const angle = this.random() * 2 * Math.PI;
+      const r = circle.radius * Math.sqrt(this.random());
+      const x = Math.floor(circle.center.x + Math.cos(angle) * r);
+      const y = Math.floor(circle.center.y + Math.sin(angle) * r);
       if (this.map.isWalkable(x, y)) return { x: x + 0.5, y: y + 0.5 };
     }
+    return circle.center;
   }
 }

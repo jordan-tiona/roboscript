@@ -1,5 +1,6 @@
 import type { MapData } from "./map.js";
 import type { Vec2 } from "./math.js";
+import type { ZoneState } from "./zone.js";
 
 export type BotId = number;
 
@@ -74,7 +75,9 @@ export type GameEvent =
       readonly attackerId?: BotId;
     }
   | { readonly type: "enemyDestroyed"; readonly enemy: EnemySnapshot; readonly byYou: boolean }
-  | { readonly type: "collision"; readonly with: "wall" | "cover" | BotId; readonly at: Vec2 };
+  | { readonly type: "collision"; readonly with: "wall" | "cover" | BotId; readonly at: Vec2 }
+  /** A zone stage began: `zone.next` is the new circle. Sent to every bot. */
+  | { readonly type: "zoneAnnounced"; readonly zone: ZoneState };
 
 export type GameEventType = GameEvent["type"];
 
@@ -84,6 +87,7 @@ export interface Observation {
   readonly self: SelfState;
   readonly enemies: readonly EnemySnapshot[];
   readonly aliveCount: number;
+  readonly zone: ZoneState;
   readonly events: readonly GameEvent[];
   /** Standing orders with remaining amounts after last tick. */
   readonly request: Request;
@@ -131,6 +135,7 @@ export interface Frame {
   readonly shots: readonly ShotFrame[];
   /** For each bot, the ids of the bots it can see. */
   readonly seen: Readonly<Record<BotId, readonly BotId[]>>;
+  readonly zone: ZoneState;
 }
 
 export interface Placement {

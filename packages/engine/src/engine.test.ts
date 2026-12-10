@@ -4,7 +4,7 @@ import {
   angleDiff, armorMultiplier, applyMovement, applyTurn, accuracyAt, emptyRequest, GameMap, hitChance, inArc,
   maxSpeedFor, normalizeAngle, parseMap, resolveTileCollisions, Simulation, traceTiles, visibleFraction,
   type Body, type BotId, type GameEvent, type Request,
-  MAX_TURN_RATE, VISION_RANGE,
+  MAX_TURN_RATE, VISION_RANGE, MAX_HEALTH, TICKS_PER_SECOND, ZonePlan, insideCircle, type ZoneStage,
 } from "./index.js";
 
 const open = (w: number, h: number, extra: (rows: string[][]) => void = () => {}): GameMap => {
@@ -203,7 +203,7 @@ describe("simulation", () => {
 
   it("delivers enemySpotted on tick 0", () => {
     const sim = new Simulation({ map, botCount: 2, seed: 1 });
-    expect(sim.observe(0).events.map((e) => e.type)).toEqual(["enemySpotted"]);
+    expect(sim.observe(0).events.map((e) => e.type)).toEqual(["zoneAnnounced", "enemySpotted"]);
   });
 
   it("is reproducible from the seed", () => {
@@ -282,5 +282,71 @@ describe("simulation", () => {
     }
     expect(sim.observe(1).self.shield).toBe(MAX_SHIELD);
     expect(events).toContain("shieldRestored");
+  });
+});
+
+describe("zone", () => {
+  const big = open(60, 60, (r) => { r[30]![30] = "#"; r[5]![5] = "S"; r[54]![54] = "S"; });
+  const stages: ZoneStage[] = [
+    { wait: 1, shrink: 2, radius: 0.5, damagePerSecond: 3 },
+    { wait: 1, shrink: 1, radius: 0, damagePerSecond: 30 },
+  ];
+  const T = TICKS_PER_SECOND;
+
+  it("waits, shrinks onto the announced circle, then closes", () => {
+    const plan = new ZonePlan(big, 5, stages);
+    const first = plan.at(0);
+    expect(first).toMatchObject({ stage: 1, phase: "waiting", ticksLeft: T });
+    expect(first.radius).toBeGreaterThan(Math.hypot(30, 30)); // covers the whole map
+    expect(first.next.radius).toBe(15);
+    expect(plan.at(2 * T)).toMatchObject({ stage: 1, phase: "shrinking", ticksLeft: T });
+    expect(plan.at(2 * T).radius).toBeCloseTo((first.radius + 15) / 2);
+    expect(plan.at(3 * T)).toMatchObject({ stage: 2, phase: "waiting", radius: 15 });
+    const closed = plan.at(5 * T);
+    expect(closed).toMatchObject({ stage: 2, phase: "closed", radius: 0, ticksLeft: Infinity, damagePerSecond: 30 });
+    expect(plan.announcements).toEqual([0, 3 * T]);
+  });
+
+  it("nests every circle inside the last, inside the map, centered on floor", () => {
+    for (let seed = 0; seed < 50; seed++) {
+      const plan = new ZonePlan(big, seed, stages);
+      const a = plan.at(0).next;
+      const b = plan.at(3 * T).next;
+      expect(Math.hypot(a.center.x - b.center.x, a.center.y - b.center.y)).toBeLessThanOrEqual(a.radius - b.radius + 1e-9);
+      expect(a.center.x - a.radius).toBeGreaterThanOrEqual(0);
+      expect(a.center.y + a.radius).toBeLessThanOrEqual(60);
+      expect(big.isWalkable(Math.floor(b.center.x), Math.floor(b.center.y))).toBe(true);
+      // The shrinking circle always contains the one it's shrinking onto.
+      for (let t = 2 * T; t <= 3 * T; t += 3) {
+        const z = plan.at(t);
+        expect(Math.hypot(z.center.x - a.center.x, z.center.y - a.center.y) + a.radius).toBeLessThanOrEqual(z.radius + 1e-9);
+      }
+    }
+  });
+
+  it("damages bots outside the circle, through the shield, and eliminates them with no killer", () => {
+    const sim = new Simulation({ map: big.data, botCount: 2, seed: 2, zone: stages });
+    const announced: GameEvent[] = [];
+    while (!sim.over) {
+      announced.push(...sim.observe(0).events.filter((e) => e.type === "zoneAnnounced"));
+      const before = sim.observe(0).self;
+      const outside = !insideCircle(sim.zone.at(sim.tick + 1), before.position);
+      sim.step(new Map());
+      if (outside && sim.isAlive(0)) {
+        expect(sim.observe(0).self.shield).toBe(MAX_SHIELD);
+        expect(sim.observe(0).self.health).toBeLessThan(before.health);
+      }
+    }
+    expect(announced).toHaveLength(2);
+    // Neither bot can stand on the closed circle's single point, so both die, on the same tick.
+    expect(sim.result().placements.map((p) => [p.place, p.kills])).toEqual([[1, 0], [1, 0]]);
+    expect(sim.tick).toBeLessThanOrEqual(5 * T + Math.ceil((MAX_HEALTH / 30) * T) + 1);
+  });
+
+  it("can be turned off", () => {
+    const sim = new Simulation({ map: big.data, botCount: 2, seed: 2, zone: [] });
+    expect(sim.observe(0).events.map((e) => e.type)).not.toContain("zoneAnnounced");
+    for (let i = 0; i < 200; i++) sim.step(new Map());
+    expect(sim.observe(0).self.health).toBe(MAX_HEALTH);
   });
 });

@@ -1,7 +1,7 @@
 import { armorMultiplier, hitChance, inArc, offArcAngle } from "./combat.js";
 import {
   BOT_RADIUS, DEFAULT_TICK_LIMIT, MAX_BOTS, MAX_HEALTH, MAX_SHIELD, RIFLE, SHIELD_REGEN_DELAY,
-  SHIELD_REGEN_PER_TICK, VISION_RANGE,
+  SHIELD_REGEN_PER_TICK, TICKS_PER_SECOND, VISION_RANGE, ZONE_STAGES, type ZoneStage,
 } from "./constants.js";
 import { GameMap, Tile, type MapData } from "./map.js";
 import { angleTo, distance } from "./math.js";
@@ -13,6 +13,7 @@ import {
   type Observation, type Placement, type Request, type ShotFrame,
 } from "./types.js";
 import { visibleFraction } from "./visibility.js";
+import { insideCircle, ZonePlan } from "./zone.js";
 
 interface BotState extends Body {
   readonly id: BotId;
@@ -32,6 +33,8 @@ export interface SimulationConfig {
   readonly botCount: number;
   readonly seed: number;
   readonly tickLimit?: number;
+  /** Zone stages (§4.8). Defaults to ZONE_STAGES; empty for no zone. */
+  readonly zone?: readonly ZoneStage[];
 }
 
 export interface TickOutput {
@@ -49,6 +52,7 @@ export class Simulation {
   readonly map: GameMap;
   readonly seed: number;
   readonly tickLimit: number;
+  readonly zone: ZonePlan;
   private _tick = 0;
   private readonly bots: BotState[];
   private readonly rng: Rng;
@@ -68,6 +72,7 @@ export class Simulation {
     this.seed = seed;
     this.tickLimit = config.tickLimit ?? DEFAULT_TICK_LIMIT;
     this.rng = new Rng(hashSeed(seed, "match"));
+    this.zone = new ZonePlan(this.map, seed, config.zone ?? ZONE_STAGES);
 
     const spawns = this.rng.shuffle([...map.spawns]);
     const center = this.map.center;
@@ -90,6 +95,7 @@ export class Simulation {
       };
     });
     for (const bot of this.bots) this.pending.set(bot.id, []);
+    this.announceZone(0);
 
     // Initial visibility, so bots that start in view get onEnemySpotted on tick 0.
     const initial = this.computeSeen(0);
@@ -137,6 +143,7 @@ export class Simulation {
       },
       enemies: [...(this.seen.get(id)?.values() ?? [])],
       aliveCount: this.aliveCount,
+      zone: this.zone.at(this._tick),
       events: this.pending.get(id) ?? [],
       request: { ...bot.request },
     };
@@ -150,7 +157,7 @@ export class Simulation {
     }));
     const seen: Record<BotId, BotId[]> = {};
     for (const [observer, map] of this.seen) seen[observer] = [...map.keys()];
-    return { tick: this._tick, bots, shots: this.lastShots, seen };
+    return { tick: this._tick, bots, shots: this.lastShots, seen, zone: this.zone.at(this._tick) };
   }
 
   /**
@@ -258,8 +265,8 @@ export class Simulation {
       }
     }
 
-    // 7. Damage, all at once.
-    const killers = new Map<BotId, BotId>();
+    // 7. Damage, all at once. Zone deaths have no killer.
+    const killers = new Map<BotId, BotId | null>();
     for (const { shooter, target, damage, chance } of hits) {
       const shieldBefore = target.shield;
       const shieldDamage = Math.min(target.shield, damage);
@@ -288,6 +295,13 @@ export class Simulation {
       }
       if (target.health <= 0 && !killers.has(target.id)) killers.set(target.id, shooter.id);
     }
+    const zone = this.zone.at(next);
+    const zoneDamage = zone.damagePerSecond / TICKS_PER_SECOND;
+    for (const bot of alive) {
+      if (zoneDamage <= 0 || insideCircle(zone, bot.pos)) continue;
+      bot.health = Math.max(0, bot.health - zoneDamage);
+      if (bot.health <= 0 && !killers.has(bot.id)) killers.set(bot.id, null);
+    }
 
     // Eliminations.
     for (const [victimId, killerId] of killers) {
@@ -295,7 +309,7 @@ export class Simulation {
       victim.alive = false;
       victim.eliminatedTick = next;
       victim.vel = { x: 0, y: 0 };
-      this.bot(killerId).kills++;
+      if (killerId !== null) this.bot(killerId).kills++;
       for (const [observerId, views] of seenNow) {
         const enemy = views.get(victimId);
         if (enemy) this.emit(observerId, { type: "enemyDestroyed", enemy, byYou: observerId === killerId });
@@ -323,6 +337,7 @@ export class Simulation {
       }
     }
 
+    this.announceZone(next);
     this.lastShots = shots;
     this._tick = next;
     return { frame: this.frame(), notes, over: this.over };
@@ -377,6 +392,13 @@ export class Simulation {
   private emit(id: BotId, event: GameEvent): void {
     if (!this.bot(id).alive) return;
     this.pending.get(id)!.push(event);
+  }
+
+  /** Tell every living bot about a zone stage that starts on `tick`. */
+  private announceZone(tick: number): void {
+    if (!this.zone.announcements.includes(tick)) return;
+    const zone = this.zone.at(tick);
+    for (const bot of this.bots) this.emit(bot.id, { type: "zoneAnnounced", zone });
   }
 
   private stopBody(bot: BotState): void {

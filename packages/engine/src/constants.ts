@@ -45,7 +45,8 @@ export const ARMOR_REAR = 1.25;
 export const RIFLE = {
   /** Ticks between shots (1.25 s). */
   cooldown: ticks(1.25),
-  damage: 6,
+  /** Per hit, before armor. 12 kills a full bot (130) in 11 side hits, about 13 s. */
+  damage: 12,
   /** Accuracy is 100% out to this distance, then falls off (no hard range; see accuracyAt). */
   accurateRange: 30,
   /** Distance where accuracy is down to 50%. */
@@ -58,6 +59,31 @@ export const RIFLE = {
 
 /** Hit chance curve p = (1+a)v / (1+av). a = 1 gives 2/3 at half visible. */
 export const HIT_CURVE_A = 1;
+
+// ── Shrinking zone (§4.8) ────────────────────────────────────────────────────
+/**
+ * The zone's stages. Each stage announces its circle, waits `wait` seconds, then shrinks
+ * the safe circle onto it over `shrink` seconds. `radius` is a fraction of half the map's
+ * longer side. Bots outside the safe circle lose `damagePerSecond` health (the shield
+ * doesn't absorb it). After the last stage the circle is closed.
+ */
+export const ZONE_STAGES: readonly ZoneStage[] = [
+  { wait: 45, shrink: 45, radius: 0.8, damagePerSecond: 2 },
+  { wait: 30, shrink: 30, radius: 0.47, damagePerSecond: 3 },
+  { wait: 20, shrink: 25, radius: 0.23, damagePerSecond: 5 },
+  { wait: 15, shrink: 20, radius: 0.09, damagePerSecond: 8 },
+  { wait: 10, shrink: 20, radius: 0, damagePerSecond: 12 },
+];
+
+export interface ZoneStage {
+  /** Seconds between announcing the circle and starting to shrink. */
+  readonly wait: number;
+  /** Seconds the shrink takes. */
+  readonly shrink: number;
+  /** Final radius, as a fraction of half the map's longer side. */
+  readonly radius: number;
+  readonly damagePerSecond: number;
+}
 
 // ── Match ────────────────────────────────────────────────────────────────────
 /** 5 minutes. */

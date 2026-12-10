@@ -1,6 +1,6 @@
 import {
   angleDiff, BOT_RADIUS, MAX_HEALTH, MAX_SHIELD, RIFLE, Tile, VISION_RANGE,
-  type BotFrame, type BotId, type Frame, type GameMap, type ShotFrame,
+  type BotFrame, type BotId, type Circle, type Frame, type GameMap, type ShotFrame, type ZoneState,
 } from "@roboscript/engine";
 import type { BotInfo } from "./match";
 
@@ -42,6 +42,9 @@ const COLORS = {
   fog: [8, 9, 11, 158] as const,
   vision: "rgba(255, 255, 255, 0.12)",
   accurate: "rgba(255, 220, 120, 0.18)",
+  zoneOutside: "rgba(190, 50, 120, 0.2)",
+  zoneEdge: "rgba(235, 90, 160, 0.9)",
+  zoneNext: "rgba(255, 255, 255, 0.75)",
 };
 
 /** Below this many pixels per tile, terrain is drawn from a cached image instead of tile by tile. */
@@ -162,6 +165,48 @@ export function fieldOfView(map: GameMap, ox: number, oy: number, radius: number
   return out;
 }
 
+/** The safe circle between two frames. */
+function lerpZone(a: ZoneState, b: ZoneState, t: number): Circle {
+  return {
+    center: { x: a.center.x + (b.center.x - a.center.x) * t, y: a.center.y + (b.center.y - a.center.y) * t },
+    radius: a.radius + (b.radius - a.radius) * t,
+  };
+}
+
+/**
+ * The zone in screen space: everything outside the safe circle tinted, its edge, and the
+ * next circle dashed. `X`/`Y` map tiles to pixels and `k` is pixels per tile.
+ */
+function drawZone(
+  ctx: CanvasRenderingContext2D, zone: ZoneState, safe: Circle, map: GameMap,
+  X: (x: number) => number, Y: (y: number) => number, k: number, dpr: number,
+): void {
+  if (!Number.isFinite(safe.radius)) return;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(X(0), Y(0), map.width * k, map.height * k);
+  ctx.clip();
+  ctx.beginPath();
+  ctx.rect(X(0), Y(0), map.width * k, map.height * k);
+  ctx.arc(X(safe.center.x), Y(safe.center.y), safe.radius * k, 0, Math.PI * 2);
+  ctx.fillStyle = COLORS.zoneOutside;
+  ctx.fill("evenodd");
+  ctx.strokeStyle = COLORS.zoneEdge;
+  ctx.lineWidth = 2 * dpr;
+  ctx.beginPath();
+  ctx.arc(X(safe.center.x), Y(safe.center.y), safe.radius * k, 0, Math.PI * 2);
+  ctx.stroke();
+  if (zone.phase !== "closed") {
+    ctx.strokeStyle = COLORS.zoneNext;
+    ctx.lineWidth = 1.5 * dpr;
+    ctx.setLineDash([8 * dpr, 6 * dpr]);
+    ctx.beginPath();
+    ctx.arc(X(zone.next.center.x), Y(zone.next.center.y), Math.max(zone.next.radius * k, 3 * dpr), 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 function lerpBot(a: BotFrame, b: BotFrame | undefined, t: number): BotFrame {
   if (!b || !a.alive) return a;
   return {
@@ -253,6 +298,10 @@ export function drawArena(ctx: CanvasRenderingContext2D, opts: DrawOptions): voi
     ctx.drawImage(fogImage, X(0), Y(0), map.width * s, map.height * s);
     ctx.imageSmoothingEnabled = true;
   }
+
+  // The zone, over terrain and fog, under bots and shots.
+  const safe = lerpZone(from.zone, to.zone, t);
+  drawZone(ctx, from.zone, safe, map, X, Y, s, dpr);
 
   // Accurate range and vision range around the followed bot.
   if (followed?.alive) {
@@ -355,7 +404,7 @@ export function drawArena(ctx: CanvasRenderingContext2D, opts: DrawOptions): voi
 
   // Minimap, unless the whole map is already on screen.
   if (camera.kind === "follow") {
-    drawMinimap(ctx, opts, current, visible, fogImage, {
+    drawMinimap(ctx, opts, current, visible, fogImage, safe, {
       x0: -ox / s, y0: -oy / s, x1: (width - ox) / s, y1: (height - oy) / s,
     });
   }
@@ -367,6 +416,7 @@ function drawMinimap(
   current: readonly BotFrame[],
   visible: ReadonlySet<BotId>,
   fogImage: HTMLCanvasElement | null,
+  safe: Circle,
   view: { x0: number; y0: number; x1: number; y1: number },
 ): void {
   const { map, bots, dpr } = opts;
@@ -382,6 +432,7 @@ function drawMinimap(
     ctx.imageSmoothingEnabled = true;
   }
   ctx.globalAlpha = 1;
+  drawZone(ctx, opts.from.zone, safe, map, (x) => mx + x * k, (y) => my + y * k, k, dpr / 2);
   ctx.strokeStyle = "#5d6675";
   ctx.lineWidth = dpr;
   ctx.strokeRect(mx - 0.5, my - 0.5, map.width * k + 1, map.height * k + 1);

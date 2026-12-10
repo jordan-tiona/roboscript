@@ -46,7 +46,9 @@ v1 (`C:\Users\Jordan\roboscript`, now `roboscript-v1`) followed Robocode too clo
 - **15 ticks per second** of game time. A 2–5 minute match is 1,800–4,500 ticks.
 - Tuning is in seconds, not ticks (`constants.ts` derives tick counts), so the tick rate only sets how often bots think.
 - **Scale (prototype, 2026-12-08):** Roboscript aims at the strategic end of the arena-to-battle-royale spectrum, but compressed into 3–5 minutes. Scale is set by ratios measured in bot widths (0.8 tiles): fights at about 40 widths (accurate range 30 tiles), vision about 3× that (96 tiles), and a map about 4× the vision (384×384), so most of the map is unknown at any moment.
-- **Pacing** is measured with `pnpm sim` (`scripts/sim.mjs`), which plays seeded headless matches. At the prototype scale, ten example bots last a median of about 4 minutes; about a third of matches reach the 5-minute limit with survivors that never meet. Without a shrinking ring (§11), big maps stall at the end, so the ring is likely needed in M1.
+- **Pacing** is measured with `pnpm sim` (`scripts/sim.mjs`), which plays seeded headless matches (`--no-zone` turns the zone off for comparison).
+  - Before the zone and with 6 damage per hit, ten example bots lasted a median of about 4 minutes, and about a third of matches reached the 5-minute limit with survivors that never met.
+  - **With the zone (§4.8) and 12 damage (2026-12-09):** a median of about 2 minutes on the open maps and about 3 on the denser ones, with half the lobby gone by about 1 minute. The example bots rarely die to the zone itself; it mostly herds them together and guarantees an end.
 - The simulation runs as fast as the bots allow. Playback speed is separate from simulation speed: the local arena buffers ticks ahead of the viewer.
 - **Order of each tick:**
   1. Build each living bot's observation (what it can see this tick).
@@ -66,7 +68,12 @@ v1 (`C:\Users\Jordan\roboscript`, now `roboscript-v1`) followed Robocode too clo
   - **Wall:** blocks movement, sight, and fire.
   - **Cover:** blocks movement, does not block sight, and partly protects bots behind it (§4.5).
 - Every bot knows the full terrain from tick 0.
-- M1 maps are **generated** (`engine/src/mapgen.ts`) from a name, a seed and a few density knobs: walled buildings with doorways, free-standing walls, solid blocks and cover clusters. One quadrant is drawn, made symmetric along its diagonal and mirrored four ways, so all 12 spawns (on a ring around the center, about 85 tiles apart) see equivalent terrain. Unreachable floor is filled in, and layouts are retried until no spawn can see another. Size: **384×384**. Small text maps (`parseMap`) still work for tests and duels.
+- M1 maps are **generated** (`engine/src/mapgen.ts`) from a name, a seed and a few density knobs.
+  - **Features:** walled buildings with doorways, free-standing walls, solid blocks, organic rock formations with rubble cover, cover clusters, and optionally a city grid of blocks and streets.
+  - **Fairness:** one quadrant is drawn, made symmetric along its diagonal and mirrored four ways, so all 12 spawns (on a ring around the center, about 85 tiles apart) see equivalent terrain. Unreachable floor is filled in, and layouts are retried until no spawn can see another. On open maps, short walls beside each spawn block the line to its neighbours.
+  - **Size:** **384×384**. Small text maps (`parseMap`) still work for tests and duels.
+  - **The five maps:** **Outskirts** (a bit of everything), **Old Town** (dense buildings), **Badlands** (open ground and rock formations, long sightlines), **Downtown** (a city grid of streets and buildings), and **Trenches** (long walls forming lanes, with heavy cover). Hand-made maps are planned for later.
+  - Spawns are close enough (about 85 tiles, inside the 96-tile vision range) that on the open maps neighbours often see each other within a few seconds of moving off their spawns.
 
 ### 4.3 Bots and movement
 
@@ -128,7 +135,7 @@ Cover is one-sided and only reduces fire, as decided. The proposal gets the one-
 The M1 weapon is deliberately the simplest possible. Later weapon categories are described in §11.
 
 - **Hitscan with perfect tracking.** The bot names a target in its request (`fire`, §5.2). The rifle fires whenever that target is seen, inside the firing arc, and the weapon is off cooldown.
-- **No hard range:** anything in view (up to 96 tiles) can be shot at, but accuracy falls off with distance (below). Cooldown **1.25 s** (19 ticks). Damage **6** per hit, the same at any distance.
+- **No hard range:** anything in view (up to 96 tiles) can be shot at, but accuracy falls off with distance (below). Cooldown **1.25 s** (19 ticks). Damage **12** per hit, the same at any distance (doubled from 6 on 2026-12-09 to halve the time to kill).
 - **Firing arc: ±45°** around the heading (90° total). This matches the front-armor cone, so the bot you're shooting is also the one your armor faces.
   - Shooting one enemy while another flanks you is a real trade-off.
   - Strafing while shooting works.
@@ -160,13 +167,33 @@ The M1 weapon is deliberately the simplest possible. Later weapon categories are
 - Overflow damage carries through: a hit that breaks the shield applies the rest to health.
 - Called **shield** in the API, not "energy," so the name stays free for a later resource.
 - **Shield-break cue:** when a shield breaks, every bot that can see the target receives an event (§5.3). It's the only outward sign of an enemy's health.
-- Rough time to kill within 30 tiles, every hit landing, shooting at the side: 130 effective HP at 4.8 DPS ≈ 27 s (22 hits). Against the front armor it's about 34 s. One-on-one fights are long by design; in a free-for-all, third parties usually decide them.
+- Rough time to kill within 30 tiles, every hit landing, shooting at the side: 130 effective HP takes 11 hits, about 13 s. Against the front armor it's 14 hits (about 16 s); into the back, 9 hits (10 s).
+  - Doubling damage rather than fire rate keeps the number of shots, rolls and decisions per second the same; each hit just matters more. With 11 hits to a kill, luck still averages out over a fight.
 
 ### 4.8 End of match
 
 - The last bot standing wins. Placement is reverse order of elimination; bots eliminated on the same tick share a placement.
 - If the last bots die on the same tick, they share first place.
-- M1 has no shrinking ring. The local arena has a **tick limit** (default 4,500 ticks = 5 min) and ranks survivors by remaining HP + shield.
+- The local arena also has a **tick limit** (default 4,500 ticks = 5 min) and ranks survivors by remaining HP + shield. The zone closes well before it.
+
+**The shrinking zone (`engine/src/zone.ts`, added 2026-12-09):**
+
+- A **safe circle** that shrinks in stages. Outside it, a bot loses health every tick. Zone damage **goes straight to health**: the shield doesn't absorb it, and it doesn't hold up shield regeneration.
+- **Each stage:** its circle (`next`) is announced, the safe circle waits, then shrinks onto it at a steady rate. Stages are tuned in seconds in `ZONE_STAGES` (constants.ts), with radii as fractions of half the map's longer side:
+
+  | Stage | Announced | Wait | Shrink | Radius (384 map) | Damage outside |
+  |---|---|---|---|---|---|
+  | 1 | 0:00 | 45 s | 45 s | 154 | 2/s |
+  | 2 | 1:30 | 30 s | 30 s | 90 | 3/s |
+  | 3 | 2:30 | 20 s | 25 s | 44 | 5/s |
+  | 4 | 3:15 | 15 s | 20 s | 17 | 8/s |
+  | 5 | 3:50 | 10 s | 20 s | 0 | 12/s |
+
+  At 4:20 the circle is closed (radius 0), so nobody is safe and the match ends within about 8 s.
+- **Where the circles go:** the first starts covering the whole map. Each circle lies inside the last and inside the map, and is centered on a walkable tile, so the last one is a spot a bot can stand on. Centers come from the match seed on a separate random stream, so the zone doesn't change combat rolls.
+- **What bots know:** only the current stage. `this.zone` gives the safe circle (`center`, `radius`), the `next` circle, the `phase` (`waiting`, `shrinking`, `closed`), `ticksLeft` until the phase changes, `damagePerSecond`, and `stage`. `onZoneAnnounced(zone)` fires when each stage begins, including tick 0. `inZone(pointOrEnemy?, circle?)` checks a point against the safe circle, or against `zone.next`.
+- **Zone deaths** have no killer.
+- **In the arena:** the area outside the safe circle is tinted, the next circle is dashed, the toolbar shows the stage and countdown, and the inspector warns when the followed bot is outside.
 
 ---
 
@@ -256,6 +283,7 @@ interface Request {
 | 9 | `onEnemyShieldBroken(e)` | Everyone who sees the target | `enemy`, `byYou`, plus `attackerId` if the attacker is also visible |
 | 10 | `onEnemyDestroyed(e)` | Everyone who sees it, including the killer | `enemy`, `byYou` |
 | 11 | `onCollision(e)` | Self | `with: "wall" \| "cover" \| BotId`, `at` |
+| 12 | `onZoneAnnounced(zone)` | Everyone | The zone (§4.8) as the stage begins; `zone.next` is the new circle. Also on tick 0. |
 
 **The shield-break cue** is the main information channel about enemy health, like Apex's shield-break marker.
 - Health and shield values stay hidden (§4.4). The cue, together with the player's own records of hits landed, lets a bot *estimate* an enemy's health.
@@ -287,6 +315,7 @@ export declare abstract class Robot {
   onEnemyShieldBroken(e: EnemyShieldBrokenEvent): void;
   onEnemyDestroyed(e: EnemyDestroyedEvent): void;
   onCollision(e: CollisionEvent): void;
+  onZoneAnnounced(zone: Zone): void;
 
   // ── Own state (read-only) ─────────────────────────────────
   get x(): number;  get y(): number;  get position(): Vec2;
@@ -303,6 +332,7 @@ export declare abstract class Robot {
   get enemies(): readonly Enemy[];           // visible this tick only
   enemy(id: BotId): Enemy | undefined;       // this tick's snapshot, if visible
   get map(): GameMap;
+  get zone(): Zone;                          // safe circle, next circle, phase, ticksLeft (§4.8)
   get events(): readonly GameEvent[];        // this tick's events, for polling
   get cpu(): CpuInfo;                        // { used, bucket, perTick }
 
@@ -389,6 +419,7 @@ export default class Opportunist extends Robot {
 | `maxSpeedToward(angle)`, `armorFrom(point)` | Expose the movement and armor formulas |
 | `hitChance(enemy)` (visibility × distance), `accuracyAt(distance)`, `inArc(pointOrEnemy)` | Expose the combat formulas and the firing arc so bots can reason about trades |
 | `canSee(point)`, `visibleFraction(from, to)` | The engine's own line-of-sight code, for planning and finding cover |
+| `inZone(pointOrEnemy?, circle?)` | Inside the zone's safe circle (yourself by default), or inside another circle such as `this.zone.next` |
 | `distance`, `angleTo`, vector helpers | Exported from `roboscript` |
 
 **How `goTo` steers (turning first):**
@@ -456,7 +487,7 @@ Helpers are ordinary code running on the bot's own CPU budget. A bot that writes
 
 ### 8.3 Arena pane
 
-- Canvas rendering of the map, bots, shots, health and shield bars. The camera follows your bot by default, zoomed a little past its accurate range; scroll to zoom out as far as the whole map. It can follow any other bot or show the whole map. Dashed rings mark the followed bot's accurate range and vision range, and a minimap shows the whole map with the on-screen area outlined.
+- Canvas rendering of the map, bots, shots, health and shield bars. The camera follows your bot by default, zoomed a little past its accurate range; scroll to zoom out as far as the whole map. It can follow any other bot or show the whole map. Dashed rings mark the followed bot's accurate range and vision range, and a minimap shows the whole map with the on-screen area outlined. The zone is drawn on both (§4.8).
 - **Controls:** start, pause, single-step one tick, restart, and speed (1/8× to 8×, plus "as fast as possible").
 - **Settings dialog:**
   - Map.
@@ -497,7 +528,7 @@ Carried over from v1 except where noted:
 - At least two maps (generated).
 - At least two example bots, ideally showing different styles: a "rusher" that uses `nearestEnemy` and `goTo`, and a "cover user" that uses `visibleFraction` and memory.
 
-**Out of scope:** accounts, the server, the ladder, matchmaking, saved replays, the shrinking ring, pickups, loadouts, more weapons, a debug draw API, and news and dashboard pages.
+**Out of scope:** accounts, the server, the ladder, matchmaking, saved replays, pickups, loadouts, more weapons, a debug draw API, and news and dashboard pages.
 
 **Done when:** a new player can open the site, copy an example bot, edit it, run a 10-bot local match, read their bot's logs, and see a code change reflected in the next run.
 
@@ -507,7 +538,7 @@ Carried over from v1 except where noted:
 
 Recorded here so nothing from the original draft is lost.
 
-- **Match format:** 8–10 bot free-for-all, 2–5 minutes, a shrinking damage ring (seeded center, known to all bots), and a ranked ladder using OpenSkill or TrueSkill.
+- **Match format:** 8–10 bot free-for-all, 2–5 minutes, the shrinking zone (§4.8, now built), and a ranked ladder using OpenSkill or TrueSkill.
 - **Weapon categories:**
   - Short-range burst weapons that reward getting close.
   - Lock-on missiles with limited ammo and travel time, so the target can reach cover.
@@ -516,7 +547,7 @@ Recorded here so nothing from the original draft is lost.
   - The M1 rifle may not survive past M1.
 - **Loadouts:** configured outside matches with a point budget; they set the bot's basic strategy.
 - **Pickups:** ammo, heals, and upgrades that add to the loadout and never replace it.
-- **Later ideas:** deployables, firing that gives away your position, stealth, radar, x-ray detection, and procedurally generated maps.
+- **Later ideas:** deployables, firing that gives away your position, stealth, radar, x-ray detection, and hand-made maps (M1 maps are generated).
 - **Server matches:** run as fast as resources allow. Replays are keyframes plus per-tick events, with the player's own bot's line of sight and logs only.
 - **Replay viewer:** playback controls, a fog-of-war toggle, and a drawer with logs, health and shield, and pickups.
 - **Offline play:**
